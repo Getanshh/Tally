@@ -138,9 +138,12 @@ It prints one line per request and writes a folder `captured-fixtures\<timestamp
 ### 5c. Send the fixtures back
 
 The folder contains test-company data (party names, GSTINs, amounts). It is `.gitignore`d so it
-is never committed by accident. Review it, then either zip it and share it, or copy it into
-`apps\mock-tally\fixtures\captured\` on a branch if you're happy for it to live in this private
-repository.
+is never committed by accident. Review it, then zip it and share it privately.
+
+> ⚠️ **Do not commit captured fixtures while the GitHub repository is public.** Anyone on the
+> internet could read your parties, GSTINs, prices and amounts. Only copy them into
+> `apps\mock-tally\fixtures\captured\` after the repository has been made **private**
+> (GitHub → Settings → General → Danger Zone → Change visibility).
 
 ### Try the mock server with your capture
 
