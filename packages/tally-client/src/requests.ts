@@ -143,6 +143,9 @@ export const requestCatalog = {
         "STANDARDPRICELIST.*",
         "FULLPRICELIST.*",
         "MRPDETAILS.*",
+        // Bill of Materials. VERIFY-ON-TALLY: TallyPrime stores BOMs per item; exact list names unconfirmed.
+        "MULTICOMPONENTLIST.*",
+        "COMPONENTLIST.*",
         "LANGUAGENAME.*",
       ],
     }),
