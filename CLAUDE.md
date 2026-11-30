@@ -18,7 +18,9 @@ linking, etc.): [`docs/DECISIONS.md`](docs/DECISIONS.md). Items still unconfirme
    from Tally masters/price lists. Claude's amounts are stored only for display and comparison.
 3. **No guessing masters.** Party ledgers, stock items, godowns, units and voucher types must match an
    existing Tally master exactly (GUID/name). No exact match → reject and return candidates.
-   Never auto-create masters.
+   Never auto-create masters. New parties, stock items and ledgers may only be **proposed** by Claude
+   and are created only after a human approves them in the desktop app (owner decision D11), with the
+   same validation, audit and read-back verification as vouchers.
 4. **No delete or alter tools**, in any phase, unless the owner explicitly asks later.
 5. **Whitelists everywhere:** `ALLOWED_VOUCHER_TYPES`, `WRITE_ALLOWED_COMPANIES`, and the global kill
    switch `TALLY_WRITE_ENABLED=false` by default.

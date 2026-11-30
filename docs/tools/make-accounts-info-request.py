@@ -308,8 +308,11 @@ questions("Bank reconciliation", [
 part("Manufacturing and stock movements")
 questions("Factory", [
     "List of finished products made in-house, and which are bought ready-made (trading)",
-    "Is a Bill of Materials (BOM) entered in Tally for each product? If not, who has the recipes and pack-size formulas?",
-    "How is production entered: Manufacturing Journal, Stock Journal, or not entered at all?",
+    "How is production entered in Tally today: Stock Journal, Manufacturing Journal, a month-end adjustment, or not at all?",
+    "How is raw and packing material consumption worked out today (actual issue slips, estimate, closing-stock difference)?",
+    "We have no Bill of Materials yet. Who in production knows the raw and packing material used per batch of each product, even roughly?",
+    "Are there written batch sheets, production registers or Excel files from the factory? Who keeps them?",
+    "Standard batch size for each product (e.g. 500 kg mix → how many packs of each size)",
     "How often is production entered (per batch, daily, weekly)?",
     "Standard wastage / process loss per product (%), and how it is recorded",
     "By-products or scrap: are they recorded and sold? Which ledgers / items?",
@@ -355,8 +358,8 @@ questions("Returns and compliance", [
 ])
 
 # ------------------------------------------------------------------ 11
-part("Rules for creating new masters", "Today the system will refuse to create any new party, item or ledger. "
-     "If the owner allows it later, Claude would only propose a new master and a person would approve it. We need the rules for that.")
+part("Rules for creating new masters", "The owner has decided that Claude may <b>propose</b> a new party, stock item or ledger. "
+     "It is created in Tally only after a person approves it, and never automatically. We need the rules that every new master must follow.")
 questions("New party (customer or supplier)", [
     "Mandatory fields (GSTIN, PAN, address, state, pincode, phone, email, credit period, price level, bank details?)",
     "Which group / sub-group should new customers and suppliers go into?",
@@ -388,7 +391,7 @@ part("Documents to attach", "Copies or photos are fine. Mark each one when attac
 s.append(checklist([
     "Printed format of our <b>sales invoice</b>, <b>purchase order</b>, <b>credit note</b> and <b>debit note</b> (one sample each)",
     "Current <b>price list</b> for each price level (Excel or PDF)",
-    "<b>Recipes / Bills of Materials</b> for each finished product, with pack sizes and standard wastage",
+    "Any <b>production records</b> that exist: batch sheets, production registers, material issue slips or Excel files (we have no Bill of Materials yet, so these help us build one)",
     "List of <b>active customers and suppliers</b> with their type, state and price level (Excel is fine)",
     "Any written <b>SOPs or checklists</b> the accounts team follows (month-end, GST filing, purchase approval)",
     "Last month's <b>GSTR-1 and GSTR-3B</b> summary (to check our GST calculations match)",
@@ -398,12 +401,11 @@ s.append(checklist([
 ]))
 
 # ------------------------------------------------------------------ 14
-part("Set up masters in the TEST copy", "The sample vouchers in Part 15 need these. Tick each item when done, and write the names used.", new_page=True)
+part("Set up masters in the TEST copy", "The sample vouchers in Part 15 need these. Tick each item when done, and write the names used.")
 s.append(checklist([
     "<b>Batches:</b> F11 (Features) → Inventory → turn on batch-wise details, expiry dates and manufacturing dates.",
     "Choose <b>2 finished goods</b> and set <i>Maintain in batches = Yes</i> and <i>Use expiry dates = Yes</i>: ________________________ and ________________________",
-    "<b>Order processing, Receipt/Delivery Notes and BOM</b> turned on (F11), if they aren't already.",
-    "<b>BOM</b> entered for one finished good: ________________________",
+    "<b>Order processing and Receipt/Delivery Notes</b> turned on (F11), if they aren't already.",
     "<b>Price levels:</b> at least 2 exist, each with a price list for a few items.",
     "<b>Party A</b> (Gujarat) on price level 1: ________________________",
     "<b>Party B</b> on price level 2: ________________________",
@@ -455,7 +457,7 @@ groups = [
         ("Contra", "Cash deposited into bank"),
     ]),
     ("Factory", [
-        ("Manufacturing Journal", "Produce the BOM item: raw materials consumed, finished goods into a batch, with wastage"),
+        ("Stock / Mfg Journal", "One production run <b>the way it is entered today</b>: raw and packing material used, finished goods made into a batch, wastage. If production isn't entered in Tally, write N/A"),
         ("Stock Journal", "Transfer finished goods from one godown to another"),
         ("Stock Journal", "Write off damaged / expired stock"),
     ]),
