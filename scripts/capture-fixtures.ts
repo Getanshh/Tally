@@ -360,7 +360,18 @@ if (values.examples) {
     const xml = buildExportEnvelope(req);
     try {
       const res = await client.exportRaw(xml);
-      const kept = keepVouchersByKey(res.raw, p.keep);
+      let kept = keepVouchersByKey(res.raw, p.keep);
+      let source = "Day Book";
+      let usedXml = xml;
+      if (kept.kept === 0 && kept.dropped === 0) {
+        // Day Book came back empty for this day (seen on Educational-mode Tally for dates other
+        // than the 1st, 2nd and 31st). Fall back to a one-day full voucher collection.
+        process.stdout.write(`Day Book empty → voucher list for that day… `);
+        usedXml = buildExportEnvelope(requestCatalog.vouchers(company, day, day, { dateStyle }));
+        const vres = await client.exportRaw(usedXml);
+        kept = keepVouchersByKey(vres.raw, p.keep);
+        source = "voucher collection";
+      }
       const name = `example-day-${day}`;
       writeFixture(
         name,
@@ -368,14 +379,12 @@ if (values.examples) {
           name,
           synthetic: false,
           capturedAt: new Date().toISOString(),
-          notes: `Day Book ${day}, filtered to ${kept.kept} chosen example vouchers: ${p.why.join("; ")}`,
+          notes: `${source} ${day}, filtered to ${kept.kept} chosen example vouchers: ${p.why.join("; ")}`,
         },
         kept.xml,
-        xml,
+        usedXml,
       );
-      console.log(
-        `kept ${kept.kept}/${p.keep.size} (${kept.dropped} others discarded), ${res.durationMs} ms`,
-      );
+      console.log(`kept ${kept.kept}/${p.keep.size} (${kept.dropped} others discarded) via ${source}`);
       lines.push(`| ${day} | ${kept.kept} | ${p.keep.size} | ${p.why.join("; ").replace(/\|/g, "/")} |`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);

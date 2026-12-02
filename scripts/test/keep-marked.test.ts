@@ -37,3 +37,15 @@ describe("keepVouchersByKey", () => {
     expect(r.xml).toContain("<VOUCHERTYPENAME>Receipt</VOUCHERTYPENAME>");
   });
 });
+
+describe("keepVouchersByKey on a collection export", () => {
+  it("filters bare VOUCHER elements too", () => {
+    const v = (type: string, no: string) =>
+      `<VOUCHER REMOTEID="x"><VOUCHERTYPENAME>${type}</VOUCHERTYPENAME><VOUCHERNUMBER>${no}</VOUCHERNUMBER></VOUCHER>`;
+    const xml = `<ENVELOPE><BODY><DATA><COLLECTION>${v("Sales", "1")}${v("Sales", "2")}</COLLECTION></DATA></BODY></ENVELOPE>`;
+    const r = keepVouchersByKey(xml, new Set(["Sales|2"]));
+    expect(r).toMatchObject({ kept: 1, dropped: 1 });
+    expect(r.xml).toContain("<COLLECTION><VOUCHER");
+    expect(r.xml).toContain("</VOUCHER></COLLECTION>");
+  });
+});

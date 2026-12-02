@@ -36,7 +36,10 @@ export function keepMarkedVouchers(xml: string, marker: string): KeepResult {
  * dropping every other voucher in the export.
  */
 export function keepVouchersByKey(xml: string, keys: ReadonlySet<string>): KeepResult {
-  const block = /<TALLYMESSAGE\b[^>]*>[\s\S]*?<\/TALLYMESSAGE>/g;
+  // Day Book exports wrap each voucher in TALLYMESSAGE; collection exports list bare VOUCHERs.
+  const block = /<TALLYMESSAGE\b/.test(xml)
+    ? /<TALLYMESSAGE\b[^>]*>[\s\S]*?<\/TALLYMESSAGE>/g
+    : /<VOUCHER\b[^>]*>[\s\S]*?<\/VOUCHER>/g;
   const field = (b: string, tag: string): string =>
     (new RegExp(`<${tag}\\b[^>]*>([^<]*)</${tag}>`).exec(b)?.[1] ?? "").trim();
   let first = -1;
