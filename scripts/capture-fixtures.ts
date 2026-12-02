@@ -14,6 +14,9 @@
  *   --host/--port  Tally address (default: TALLY_HOST/TALLY_PORT env or 127.0.0.1:9000)
  *   --timeout   per-request timeout in ms (default 120000 — some reports are slow)
  *   --out       output directory (default ./captured-fixtures/<timestamp>)
+ *   --probe-dates YYYY-MM-DD  try each date style (DATE_STYLES) with a ONE-DAY Day Book and
+ *               report which one Tally honours; captures nothing else
+ *   --date-style  date style for this run (default: DEFAULT_DATE_STYLE)
  *   --samples-only  fetch only vouchers whose Reference/Narration contains "SAMPLE"
  *   --chunk     month (default) or week: size of each voucher / Day Book request
  *   --min-free  stop before a request if free memory is below this % (default 25)
@@ -32,8 +35,12 @@ import { join, resolve } from "node:path";
 import { freemem, totalmem } from "node:os";
 import { parseArgs } from "node:util";
 import { monthRanges, weekRanges } from "./lib/month-ranges";
+import { describeDates, voucherDates } from "./lib/voucher-dates";
 import {
+  DATE_STYLES,
+  DEFAULT_DATE_STYLE,
   REPORTS,
+  type DateStyle,
   TallyReadClient,
   TallyResponseError,
   TallyTimeoutError,
@@ -60,6 +67,8 @@ const { values } = parseArgs({
     only: { type: "string" },
     "i-confirm-this-is-a-test-copy": { type: "boolean", default: false },
     "samples-only": { type: "boolean", default: false },
+    "probe-dates": { type: "string" },
+    "date-style": { type: "string" },
     chunk: { type: "string", default: "month" },
     pause: { type: "string", default: "1500" },
     "min-free": { type: "string", default: "25" },
@@ -109,6 +118,9 @@ interface Capture {
 
 if (values.chunk !== "month" && values.chunk !== "week") fail(`--chunk must be "month" or "week"`);
 const months = values.chunk === "week" ? weekRanges(from, to) : monthRanges(from, to);
+const dateStyle = (values["date-style"] ?? DEFAULT_DATE_STYLE) as DateStyle;
+if (!(DATE_STYLES as readonly string[]).includes(dateStyle))
+  fail(`--date-style must be one of ${DATE_STYLES.join(", ")}`);
 const pauseMs = Number(values.pause);
 const minFreePct = Number(values["min-free"]);
 const freePct = (): number => Math.round((freemem() / totalmem()) * 100);
@@ -119,7 +131,7 @@ const reportCaptures: Capture[] = Object.entries(REPORTS).flatMap(([key, report]
   if (key === "DAY_BOOK") {
     return months.map((mo) => ({
       name: `${name}-${mo.label}`,
-      request: requestCatalog.report(company, report, mo.from, mo.to),
+      request: requestCatalog.report(company, report, mo.from, mo.to, dateStyle),
       notes: `Built-in report "${report}" for ${mo.from}..${mo.to}. VERIFY-ON-TALLY: report ID and output shape.`,
     }));
   }
@@ -128,8 +140,8 @@ const reportCaptures: Capture[] = Object.entries(REPORTS).flatMap(([key, report]
     {
       name,
       request: pointInTime
-        ? requestCatalog.report(company, report, undefined, to)
-        : requestCatalog.report(company, report, from, to),
+        ? requestCatalog.report(company, report, undefined, to, dateStyle)
+        : requestCatalog.report(company, report, from, to, dateStyle),
       notes: `Built-in report "${report}" (TYPE=Data). VERIFY-ON-TALLY: report ID and output shape.`,
     },
   ];
@@ -170,7 +182,7 @@ const captures: Capture[] = [
   },
   ...months.map((mo) => ({
     name: `vouchers-${mo.label}`,
-    request: requestCatalog.vouchers(company, mo.from, mo.to, marker ? { marker } : {}),
+    request: requestCatalog.vouchers(company, mo.from, mo.to, { dateStyle, ...(marker ? { marker } : {}) }),
     notes: `${marker ? `Only vouchers marked ${marker}` : "All vouchers"} ${mo.from}..${mo.to}: sign conventions, optional flag, GST lines, batch allocations.`,
   })),
   ...reportCaptures,
@@ -227,6 +239,56 @@ writeFixture(
   },
   banner.text,
 );
+
+if (values["probe-dates"]) {
+  const day = values["probe-dates"];
+  toTallyDate(day);
+  console.log(`Probing date styles with a one-day Day Book for ${day}:\n`);
+  const lines: string[] = [
+    `# Date-style probe for ${day}`,
+    ``,
+    `| Style | Result | Honoured? |`,
+    `|---|---|---|`,
+  ];
+  const want = toTallyDate(day);
+  for (const style of DATE_STYLES) {
+    if (freePct() < minFreePct) {
+      console.log(`✖ Stopping: only ${freePct()}% memory free.`);
+      break;
+    }
+    const req = requestCatalog.report(company, REPORTS.DAY_BOOK, day, day, style);
+    const xml = buildExportEnvelope(req);
+    process.stdout.write(`• ${style.padEnd(20)} `);
+    try {
+      const res = await client.exportRaw(xml);
+      const counts = voucherDates(res.raw);
+      const honoured = counts.size > 0 && [...counts.keys()].every((k) => k === want);
+      const verdict = counts.size === 0 ? "no vouchers (try a day that has some)" : honoured ? "YES" : "no";
+      writeFixture(
+        `probe-${style}`,
+        {
+          name: `probe-${style}`,
+          synthetic: false,
+          capturedAt: new Date().toISOString(),
+          notes: `Date-style probe: ${style} for ${day}`,
+        },
+        res.raw,
+        xml,
+      );
+      console.log(`${describeDates(counts)} → honoured: ${verdict}`);
+      lines.push(`| ${style} | ${describeDates(counts)} | ${verdict} |`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.log(`FAILED: ${msg}`);
+      lines.push(`| ${style} | FAILED: ${msg.replace(/\|/g, "/")} | |`);
+      if (err instanceof TallyUnreachableError || err instanceof TallyTimeoutError) break;
+    }
+    await new Promise((r) => setTimeout(r, pauseMs));
+  }
+  writeFileSync(join(outDir, "SUMMARY.md"), lines.join("\n") + "\n", "utf8");
+  console.log(`\nDone. See ${join(outDir, "SUMMARY.md")}`);
+  process.exit(0);
+}
 
 const summary: string[] = [
   `# Capture summary`,

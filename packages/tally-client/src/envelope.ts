@@ -3,6 +3,8 @@ import { escapeXml } from "./xml/escape";
 import { parseTallyXml, isNode, textOf } from "./xml/parse";
 import { TallyWriteForbiddenError } from "./errors";
 
+export type StaticVarValue = string | { value: string; type?: string };
+
 export type ExportType =
   typeof ENVELOPE.TYPE_COLLECTION | typeof ENVELOPE.TYPE_DATA | typeof ENVELOPE.TYPE_OBJECT;
 
@@ -16,8 +18,8 @@ export interface ExportRequest {
    * cross-company requests such as the list of loaded companies.
    */
   company?: string;
-  /** Extra static variables, e.g. { SVFROMDATE: "20260401" }. Values are escaped. */
-  staticVariables?: Record<string, string>;
+  /** Extra static variables, e.g. { SVFROMDATE: "20260401" } or { SVFROMDATE: { value, type: "Date" } }. Escaped. */
+  staticVariables?: Record<string, StaticVarValue>;
   /** Inline TDL (already-built XML fragment from tdl.ts). Never put user input here unescaped. */
   tdl?: string;
 }
@@ -25,7 +27,7 @@ export interface ExportRequest {
 const STATIC_VAR_NAME = /^[A-Z][A-Z0-9]*$/;
 
 export function buildExportEnvelope(req: ExportRequest): string {
-  const vars: [string, string][] = [[STATIC_VARS.EXPORT_FORMAT, STATIC_VARS.EXPORT_FORMAT_XML]];
+  const vars: [string, StaticVarValue][] = [[STATIC_VARS.EXPORT_FORMAT, STATIC_VARS.EXPORT_FORMAT_XML]];
   if (req.company !== undefined) vars.push([STATIC_VARS.CURRENT_COMPANY, req.company]);
   for (const [name, value] of Object.entries(req.staticVariables ?? {})) {
     if (!STATIC_VAR_NAME.test(name)) throw new Error(`Invalid static variable name: ${name}`);
@@ -34,7 +36,13 @@ export function buildExportEnvelope(req: ExportRequest): string {
     }
     vars.push([name, value]);
   }
-  const staticXml = vars.map(([n, v]) => `<${n}>${escapeXml(v)}</${n}>`).join("");
+  const staticXml = vars
+    .map(([n, v]) => {
+      if (typeof v === "string") return `<${n}>${escapeXml(v)}</${n}>`;
+      const typeAttr = v.type !== undefined ? ` TYPE="${escapeXml(v.type)}"` : "";
+      return `<${n}${typeAttr}>${escapeXml(v.value)}</${n}>`;
+    })
+    .join("");
   return (
     `<ENVELOPE>` +
     `<HEADER>` +

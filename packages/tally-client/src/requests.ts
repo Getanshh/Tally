@@ -8,10 +8,38 @@ import {
   REPORTS,
   STATIC_VARS,
   VOUCHER_FILTERS,
+  DATE_VAR_TYPE,
+  DEFAULT_DATE_STYLE,
+  type DateStyle,
 } from "./names";
+import type { StaticVarValue } from "./envelope";
 import { TallyInputError } from "./errors";
 import type { ExportRequest } from "./envelope";
-import { toTallyDate } from "./values";
+import { toTallyDate, toTallyDisplayDate } from "./values";
+
+/** Static variables for a date range in the given style (see DATE_STYLES in names.ts). */
+export function dateVars(
+  fromIso: string | undefined,
+  toIso: string | undefined,
+  style: DateStyle = DEFAULT_DATE_STYLE,
+): Record<string, StaticVarValue> {
+  const fmt = (iso: string): StaticVarValue => {
+    switch (style) {
+      case "ymd":
+        return toTallyDate(iso);
+      case "ymd-typed":
+        return { value: toTallyDate(iso), type: DATE_VAR_TYPE };
+      case "dmy-typed":
+      case "dmy-typed-current":
+        return { value: toTallyDisplayDate(iso), type: DATE_VAR_TYPE };
+    }
+  };
+  const out: Record<string, StaticVarValue> = {};
+  if (fromIso) out[STATIC_VARS.FROM_DATE] = fmt(fromIso);
+  if (toIso) out[STATIC_VARS.TO_DATE] = fmt(toIso);
+  if (style === "dmy-typed-current" && toIso) out[STATIC_VARS.CURRENT_DATE] = fmt(toIso);
+  return out;
+}
 
 /**
  * Catalogue of read requests. Used by the fixture-capture script now and by the Phase 1
@@ -221,7 +249,7 @@ export const requestCatalog = {
     company: string,
     fromIso: string,
     toIso: string,
-    opts: { marker?: string } = {},
+    opts: { marker?: string; dateStyle?: DateStyle } = {},
   ): ExportRequest => {
     if (opts.marker !== undefined && !/^[A-Za-z0-9-]{1,30}$/.test(opts.marker)) {
       throw new TallyInputError(`Voucher marker may only contain letters, digits and "-": ${opts.marker}`);
@@ -234,10 +262,7 @@ export const requestCatalog = {
       type: ENVELOPE.TYPE_COLLECTION,
       id: COLLECTIONS.VOUCHERS,
       company,
-      staticVariables: {
-        [STATIC_VARS.FROM_DATE]: toTallyDate(fromIso),
-        [STATIC_VARS.TO_DATE]: toTallyDate(toIso),
-      },
+      staticVariables: dateVars(fromIso, toIso, opts.dateStyle),
       tdl: buildCollectionTdl({
         name: COLLECTIONS.VOUCHERS,
         type: OBJECT_TYPES.VOUCHER,
@@ -271,14 +296,17 @@ export const requestCatalog = {
       }),
     };
   },
-  report: (company: string, reportName: string, fromIso?: string, toIso?: string): ExportRequest => ({
+  report: (
+    company: string,
+    reportName: string,
+    fromIso?: string,
+    toIso?: string,
+    dateStyle?: DateStyle,
+  ): ExportRequest => ({
     type: ENVELOPE.TYPE_DATA,
     id: reportName,
     company,
-    staticVariables: {
-      ...(fromIso ? { [STATIC_VARS.FROM_DATE]: toTallyDate(fromIso) } : {}),
-      ...(toIso ? { [STATIC_VARS.TO_DATE]: toTallyDate(toIso) } : {}),
-    },
+    staticVariables: dateVars(fromIso, toIso, dateStyle),
   }),
 } as const;
 

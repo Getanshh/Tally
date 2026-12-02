@@ -27,6 +27,7 @@ export const STATIC_VARS = {
   CURRENT_COMPANY: "SVCURRENTCOMPANY",
   FROM_DATE: "SVFROMDATE",
   TO_DATE: "SVTODATE",
+  CURRENT_DATE: "SVCURRENTDATE",
 } as const;
 
 /**
@@ -122,6 +123,21 @@ export const VOUCHER_FILTERS = {
     expr: `$Reference CONTAINS "${marker}" OR $Narration CONTAINS "${marker}"`,
   }),
 } as const;
+
+/**
+ * How dates are sent in static variables. Observed on TallyPrime 6 (2026-12-02): plain
+ * `<SVFROMDATE>20250401</SVFROMDATE>` was IGNORED — Day Book returned the company's last
+ * date instead. The other styles are candidates; `capture-fixtures --probe-dates` tests them.
+ * VERIFY-ON-TALLY: which style works, then make it the default.
+ *   ymd               <SVFROMDATE>20250401</SVFROMDATE>
+ *   ymd-typed         <SVFROMDATE TYPE="Date">20250401</SVFROMDATE>
+ *   dmy-typed         <SVFROMDATE TYPE="Date">1-Apr-2025</SVFROMDATE>
+ *   dmy-typed-current as dmy-typed, plus SVCURRENTDATE = the "to" date
+ */
+export const DATE_STYLES = ["ymd", "ymd-typed", "dmy-typed", "dmy-typed-current"] as const;
+export type DateStyle = (typeof DATE_STYLES)[number];
+export const DEFAULT_DATE_STYLE: DateStyle = "ymd-typed";
+export const DATE_VAR_TYPE = "Date";
 
 /** Response tags of an import (write) result. Parsing only — this package never sends imports. */
 export const IMPORT_RESULT_TAGS = {

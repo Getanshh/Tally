@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   assertReadOnlyEnvelope,
   buildCollectionTdl,
+  dateVars,
+  toTallyDisplayDate,
   buildExportEnvelope,
   findFirst,
   parseTallyXml,
@@ -123,5 +125,26 @@ describe("voucher request filters", () => {
   });
   it("refuses markers that could break out of the TDL formula", () => {
     expect(() => requestCatalog.vouchers("C", "2025-04-01", "2025-04-30", { marker: 'X" OR 1=1' })).toThrow();
+  });
+});
+
+describe("date styles", () => {
+  it("renders each candidate style", () => {
+    const xml = (style: Parameters<typeof dateVars>[2]) =>
+      buildExportEnvelope({
+        type: "Data",
+        id: "Day Book",
+        company: "C",
+        staticVariables: dateVars("2025-04-01", "2025-04-30", style),
+      });
+    expect(xml("ymd")).toContain("<SVFROMDATE>20250401</SVFROMDATE>");
+    expect(xml("ymd-typed")).toContain('<SVFROMDATE TYPE="Date">20250401</SVFROMDATE>');
+    expect(xml("dmy-typed")).toContain('<SVTODATE TYPE="Date">30-Apr-2025</SVTODATE>');
+    expect(xml("dmy-typed-current")).toContain('<SVCURRENTDATE TYPE="Date">30-Apr-2025</SVCURRENTDATE>');
+    expect(() => assertReadOnlyEnvelope(xml("dmy-typed-current"))).not.toThrow();
+  });
+  it("formats display dates without leading zeros", () => {
+    expect(toTallyDisplayDate("2026-03-06")).toBe("6-Mar-2026");
+    expect(toTallyDisplayDate("2025-12-31")).toBe("31-Dec-2025");
   });
 });

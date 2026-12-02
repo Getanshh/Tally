@@ -46,6 +46,13 @@ export function fromTallyDate(value: string): string {
   throw new TallyInputError(`Unrecognised Tally date "${value}"`);
 }
 
+/** "2025-04-01" → "1-Apr-2025" (Tally's display format). */
+export function toTallyDisplayDate(isoDate: string): string {
+  const ymd = toTallyDate(isoDate);
+  const month = MONTHS[Number(ymd.slice(4, 6)) - 1]!;
+  return `${Number(ymd.slice(6, 8))}-${month[0]!.toUpperCase()}${month.slice(1)}-${ymd.slice(0, 4)}`;
+}
+
 /* ---------------------------------------------------------------- amounts */
 
 /**
