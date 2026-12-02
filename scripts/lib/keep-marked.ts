@@ -30,3 +30,32 @@ export function keepMarkedVouchers(xml: string, marker: string): KeepResult {
   const kept = keptBlocks.filter((b) => /<VOUCHER\b/.test(b)).length;
   return { xml: xml.slice(0, first) + keptBlocks.join("\n") + xml.slice(lastEnd), kept, dropped };
 }
+
+/**
+ * Keep only the vouchers whose "type|number" is in `keys` (see voucherKey in examples.ts),
+ * dropping every other voucher in the export.
+ */
+export function keepVouchersByKey(xml: string, keys: ReadonlySet<string>): KeepResult {
+  const block = /<TALLYMESSAGE\b[^>]*>[\s\S]*?<\/TALLYMESSAGE>/g;
+  const field = (b: string, tag: string): string =>
+    (new RegExp(`<${tag}\\b[^>]*>([^<]*)</${tag}>`).exec(b)?.[1] ?? "").trim();
+  let first = -1;
+  let lastEnd = -1;
+  const keptBlocks: string[] = [];
+  let kept = 0;
+  let dropped = 0;
+  for (let m = block.exec(xml); m; m = block.exec(xml)) {
+    if (first < 0) first = m.index;
+    lastEnd = m.index + m[0].length;
+    if (!/<VOUCHER\b/.test(m[0])) {
+      keptBlocks.push(m[0]);
+      continue;
+    }
+    if (keys.has(`${field(m[0], "VOUCHERTYPENAME")}|${field(m[0], "VOUCHERNUMBER")}`)) {
+      keptBlocks.push(m[0]);
+      kept++;
+    } else dropped++;
+  }
+  if (first < 0) return { xml, kept: 0, dropped: 0 };
+  return { xml: xml.slice(0, first) + keptBlocks.join("\n") + xml.slice(lastEnd), kept, dropped };
+}

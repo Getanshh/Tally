@@ -5,6 +5,8 @@ export interface IndexRow {
   number: string;
   reference: string;
   narration: string;
+  optional: boolean;
+  cancelled: boolean;
 }
 
 const field = (body: string, tag: string): string => {
@@ -23,6 +25,8 @@ export function indexRows(xml: string): IndexRow[] {
       number: field(b, "VOUCHERNUMBER"),
       reference: field(b, "REFERENCE"),
       narration: field(b, "NARRATION"),
+      optional: field(b, "ISOPTIONAL").toLowerCase() === "yes",
+      cancelled: field(b, "ISCANCELLED").toLowerCase() === "yes",
     });
   }
   return rows;

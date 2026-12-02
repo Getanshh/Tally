@@ -14,6 +14,8 @@ describe("indexRows", () => {
       number: "12",
       reference: "SAMPLE-09",
       narration: "",
+      optional: false,
+      cancelled: false,
     });
     expect(rows.filter((r) => isMarked(r, "SAMPLE")).map((r) => r.date)).toEqual(["20250402", "20250403"]);
     expect(isoFromYmd("20250402")).toBe("2025-04-02");

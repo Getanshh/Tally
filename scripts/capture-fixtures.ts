@@ -17,6 +17,10 @@
  *   --probe-dates YYYY-MM-DD  try each date style (DATE_STYLES) with a ONE-DAY Day Book and
  *               report which one Tally honours; captures nothing else
  *   --date-style  date style for this run (default: DEFAULT_DATE_STYLE)
+ *   --examples  pick a few REAL vouchers of every voucher type (plus optional/cancelled ones)
+ *               from a light scan of --from..--to, on as few days as possible, then fetch only
+ *               those days (one Day Book each) and keep only the chosen vouchers.
+ *               --per-type N (default 2), --max-days N (default 20)
  *   --voucher-index  LIGHT list of vouchers (date, type, number, reference) for --from..--to in
  *               --chunk parts; with --samples-only Tally returns only SAMPLE vouchers. Prints the
  *               SAMPLE vouchers found and the --sample-days list to capture them in full
@@ -41,7 +45,8 @@ import { freemem, totalmem } from "node:os";
 import { parseArgs } from "node:util";
 import { monthRanges, weekRanges } from "./lib/month-ranges";
 import { describeDates, voucherDates } from "./lib/voucher-dates";
-import { keepMarkedVouchers } from "./lib/keep-marked";
+import { keepMarkedVouchers, keepVouchersByKey } from "./lib/keep-marked";
+import { pickExamples } from "./lib/examples";
 import { indexRows, isMarked, isoFromYmd } from "./lib/index-rows";
 import {
   DATE_STYLES,
@@ -77,6 +82,9 @@ const { values } = parseArgs({
     "probe-dates": { type: "string" },
     "sample-days": { type: "string" },
     "voucher-index": { type: "boolean", default: false },
+    examples: { type: "boolean", default: false },
+    "per-type": { type: "string", default: "2" },
+    "max-days": { type: "string", default: "20" },
     "date-style": { type: "string" },
     chunk: { type: "string", default: "month" },
     pause: { type: "string", default: "1500" },
@@ -297,6 +305,96 @@ if (values["probe-dates"]) {
   writeFileSync(join(outDir, "SUMMARY.md"), lines.join("\n") + "\n", "utf8");
   console.log(`\nDone. See ${join(outDir, "SUMMARY.md")}`);
   process.exit(0);
+}
+
+if (values.examples) {
+  const perType = Number(values["per-type"]);
+  const maxDays = Number(values["max-days"]);
+  console.log(
+    `Step 1/2: light scan of ${from}..${to} in ${months.length} part(s) to choose examples (nothing saved)\n`,
+  );
+  const rows: ReturnType<typeof indexRows> = [];
+  for (const mo of months) {
+    if (freePct() < minFreePct) fail(`Stopping: only ${freePct()}% memory free.`);
+    process.stdout.write(`• ${mo.label.padEnd(14)} `);
+    try {
+      const res = await client.exportRaw(
+        buildExportEnvelope(requestCatalog.voucherIndex(company, mo.from, mo.to, { dateStyle })),
+      );
+      const got = indexRows(res.raw).filter(
+        (r) => r.date >= toTallyDate(mo.from) && r.date <= toTallyDate(mo.to),
+      );
+      rows.push(...got);
+      console.log(`${got.length} vouchers, ${res.durationMs} ms`);
+    } catch (err) {
+      fail(`Scan failed for ${mo.label}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    await new Promise((r) => setTimeout(r, pauseMs));
+  }
+  const types = new Set(rows.map((r) => r.type));
+  const picks = pickExamples(rows, perType, maxDays);
+  const covered = new Set(picks.flatMap((p) => [...p.keep].map((k) => k.split("|")[0])));
+  console.log(
+    `\n${rows.length} vouchers of ${types.size} types; chose ${picks.reduce((n, p) => n + p.keep.size, 0)} examples on ${picks.length} day(s), covering ${covered.size}/${types.size} types.`,
+  );
+  const lines: string[] = [
+    `# Example vouchers ${from}..${to}`,
+    ``,
+    `${rows.length} vouchers scanned, ${types.size} voucher types.`,
+    ``,
+    `| Day | Kept | Expected | Examples |`,
+    `|---|---|---|---|`,
+  ];
+  console.log(
+    `\nStep 2/2: fetching ${picks.length} day(s), one Day Book each, keeping only the chosen vouchers\n`,
+  );
+  let stopped = "";
+  for (const p of picks) {
+    const day = isoFromYmd(p.date);
+    if (freePct() < minFreePct) {
+      stopped = `Stopped before ${day}: only ${freePct()}% memory free.`;
+      break;
+    }
+    process.stdout.write(`• ${day}   `);
+    const req = requestCatalog.report(company, REPORTS.DAY_BOOK, day, day, dateStyle);
+    const xml = buildExportEnvelope(req);
+    try {
+      const res = await client.exportRaw(xml);
+      const kept = keepVouchersByKey(res.raw, p.keep);
+      const name = `example-day-${day}`;
+      writeFixture(
+        name,
+        {
+          name,
+          synthetic: false,
+          capturedAt: new Date().toISOString(),
+          notes: `Day Book ${day}, filtered to ${kept.kept} chosen example vouchers: ${p.why.join("; ")}`,
+        },
+        kept.xml,
+        xml,
+      );
+      console.log(
+        `kept ${kept.kept}/${p.keep.size} (${kept.dropped} others discarded), ${res.durationMs} ms`,
+      );
+      lines.push(`| ${day} | ${kept.kept} | ${p.keep.size} | ${p.why.join("; ").replace(/\|/g, "/")} |`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.log(`FAILED: ${msg}`);
+      lines.push(`| ${day} | FAILED: ${msg.replace(/\|/g, "/")} | ${p.keep.size} | |`);
+      if (err instanceof TallyUnreachableError || err instanceof TallyTimeoutError) {
+        stopped = `Tally stopped responding on ${day}.`;
+        break;
+      }
+    }
+    await new Promise((r) => setTimeout(r, pauseMs));
+  }
+  const missing = [...types].filter((t) => !covered.has(t));
+  if (missing.length) lines.push(``, `Types with no example within ${maxDays} days: ${missing.join(", ")}`);
+  if (stopped) lines.push(``, `## Stopped early`, stopped);
+  writeFileSync(join(outDir, "SUMMARY.md"), lines.join("\n") + "\n", "utf8");
+  if (stopped) console.log(`\n✖ ${stopped}`);
+  console.log(`\nDone. See ${join(outDir, "SUMMARY.md")}`);
+  process.exit(stopped ? 2 : 0);
 }
 
 if (values["voucher-index"]) {
