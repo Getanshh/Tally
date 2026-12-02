@@ -8,12 +8,12 @@ Status legend: ⬜ unverified · ✅ confirmed · ❌ wrong (fix in code, then t
 
 ## Transport & encoding
 
-| #   | Item                                                                             | Where                                                          | How to confirm                                                                              | Status |
-| --- | -------------------------------------------------------------------------------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------- | ------ |
-| T1  | Banner text for `GET http://host:9000` ("TallyPrime Server is Running")          | `names.ts` `SERVER_BANNER_PATTERN`, synthetic `banner` fixture | `banner.response.xml` from a capture                                                        | ⬜     |
-| T2  | Response encoding (UTF-8 vs UTF-16LE, BOM or not)                                | `xml/encoding.ts`                                              | `"encoding"` field in captured `.meta.json` files                                           | ⬜     |
-| T3  | Request encoding needed for Gujarati / `₹` characters (`TALLY_REQUEST_ENCODING`) | `config.ts`, `transport.ts`                                    | Capture once with `utf-8`; if names with non-ASCII come back garbled, retry with `utf-16le` | ⬜     |
-| T4  | Tally emits illegal char refs such as `&#4;` (we strip them)                     | `sanitizeTallyXml`                                             | Look for `&#4;` in `groups.response.xml`                                                    | ⬜     |
+| #   | Item                                                                             | Where                                                          | How to confirm                                                                              | Status                                                       |
+| --- | -------------------------------------------------------------------------------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| T1  | Banner text for `GET http://host:9000` ("TallyPrime Server is Running")          | `names.ts` `SERVER_BANNER_PATTERN`, synthetic `banner` fixture | `banner.response.xml` from a capture                                                        | ✅ "TallyPrime Server is Running" (TallyPrime 6, 2026-12-02) |
+| T2  | Response encoding (UTF-8 vs UTF-16LE, BOM or not)                                | `xml/encoding.ts`                                              | `"encoding"` field in captured `.meta.json` files                                           | ⬜                                                           |
+| T3  | Request encoding needed for Gujarati / `₹` characters (`TALLY_REQUEST_ENCODING`) | `config.ts`, `transport.ts`                                    | Capture once with `utf-8`; if names with non-ASCII come back garbled, retry with `utf-16le` | ⬜                                                           |
+| T4  | Tally emits illegal char refs such as `&#4;` (we strip them)                     | `sanitizeTallyXml`                                             | Look for `&#4;` in `groups.response.xml`                                                    | ⬜                                                           |
 
 ## Request / response format
 
