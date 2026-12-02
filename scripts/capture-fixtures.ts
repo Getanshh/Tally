@@ -5,7 +5,7 @@
  *
  * Run ON THE TALLY SERVER (or a LAN PC that can reach port 9000), with the TEST company open:
  *
- *   pnpm capture-fixtures --company "Charliee TEST" --from 2026-10-01 --to 2026-10-31
+ *   pnpm capture-fixtures --company "BAIJAY INTERNATIONAL PRIVATE LIMITED TEST" --from 2025-04-01 --to 2026-03-06
  *
  * Options:
  *   --company   exact Tally company name (required). Must contain "TEST" unless
@@ -14,7 +14,11 @@
  *   --host/--port  Tally address (default: TALLY_HOST/TALLY_PORT env or 127.0.0.1:9000)
  *   --timeout   per-request timeout in ms (default 120000 — some reports are slow)
  *   --out       output directory (default ./captured-fixtures/<timestamp>)
- *   --only      comma-separated subset of capture names (see list printed at start)
+ *   --only      comma-separated subset of capture names; "vouchers" or "report-day-book"
+ *               selects all their monthly parts (e.g. vouchers-2025-04)
+ *
+ * Vouchers and the Day Book are requested ONE MONTH AT A TIME (vouchers-2025-04, …): asking
+ * Tally for a whole year in one request can run the PC out of memory.
  *
  * Output is in mock-tally fixture format. It is .gitignored on purpose: review it for
  * anything you don't want in the repo before copying it into apps/mock-tally/fixtures/.
@@ -22,6 +26,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { monthRanges } from "./lib/month-ranges";
 import {
   REPORTS,
   TallyReadClient,
@@ -91,15 +96,27 @@ interface Capture {
   notes: string;
 }
 
-const reportCaptures: Capture[] = Object.entries(REPORTS).map(([key, report]) => {
+const months = monthRanges(from, to);
+
+const reportCaptures: Capture[] = Object.entries(REPORTS).flatMap(([key, report]): Capture[] => {
+  const name = `report-${key.toLowerCase().replace(/_/g, "-")}`;
+  if (key === "DAY_BOOK") {
+    return months.map((mo) => ({
+      name: `${name}-${mo.label}`,
+      request: requestCatalog.report(company, report, mo.from, mo.to),
+      notes: `Built-in report "${report}" for ${mo.from}..${mo.to}. VERIFY-ON-TALLY: report ID and output shape.`,
+    }));
+  }
   const pointInTime = key === "BALANCE_SHEET" || key === "STOCK_SUMMARY" || key.startsWith("BILLS_");
-  return {
-    name: `report-${key.toLowerCase().replace(/_/g, "-")}`,
-    request: pointInTime
-      ? requestCatalog.report(company, report, undefined, to)
-      : requestCatalog.report(company, report, from, to),
-    notes: `Built-in report "${report}" (TYPE=Data). VERIFY-ON-TALLY: report ID and output shape.`,
-  };
+  return [
+    {
+      name,
+      request: pointInTime
+        ? requestCatalog.report(company, report, undefined, to)
+        : requestCatalog.report(company, report, from, to),
+      notes: `Built-in report "${report}" (TYPE=Data). VERIFY-ON-TALLY: report ID and output shape.`,
+    },
+  ];
 });
 
 const captures: Capture[] = [
@@ -135,11 +152,11 @@ const captures: Capture[] = [
     request: requestCatalog.voucherTypes(company),
     notes: "Our exact voucher type names and their parents.",
   },
-  {
-    name: "vouchers",
-    request: requestCatalog.vouchers(company, from, to),
-    notes: `All vouchers ${from}..${to}: sign conventions, optional flag, GST lines, batch allocations.`,
-  },
+  ...months.map((mo) => ({
+    name: `vouchers-${mo.label}`,
+    request: requestCatalog.vouchers(company, mo.from, mo.to),
+    notes: `All vouchers ${mo.from}..${mo.to}: sign conventions, optional flag, GST lines, batch allocations.`,
+  })),
   ...reportCaptures,
 ];
 
@@ -147,9 +164,12 @@ const only = values.only
   ?.split(",")
   .map((s) => s.trim())
   .filter(Boolean);
-const selected = only ? captures.filter((c) => only.includes(c.name)) : captures;
-if (only && selected.length !== only.length) {
-  fail(`Unknown --only names. Available: ${captures.map((c) => c.name).join(", ")}`);
+const matches = (name: string, pattern: string): boolean =>
+  name === pattern || name.startsWith(`${pattern}-`);
+const selected = only ? captures.filter((c) => only.some((o) => matches(c.name, o))) : captures;
+const unknown = only?.filter((o) => !captures.some((c) => matches(c.name, o))) ?? [];
+if (unknown.length) {
+  fail(`Unknown --only names: ${unknown.join(", ")}. Available: ${captures.map((c) => c.name).join(", ")}`);
 }
 
 function writeFixture(name: string, meta: Record<string, unknown>, response: string, request?: string): void {
@@ -160,7 +180,7 @@ function writeFixture(name: string, meta: Record<string, unknown>, response: str
 
 console.log(`Tally:   ${client.url}`);
 console.log(`Company: ${company}`);
-console.log(`Range:   ${from} .. ${to}`);
+console.log(`Range:   ${from} .. ${to} (vouchers and Day Book in ${months.length} monthly parts)`);
 console.log(`Output:  ${outDir}\n`);
 
 // 1. Health: banner + loaded companies. Refuse to continue if the company isn't loaded.
