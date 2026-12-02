@@ -116,7 +116,7 @@ s += [P("Information needed from the accounts team", "title"),
       P("Tally Bridge project · Baijay International Private Limited (Charliee) · TallyPrime 6 · 30 November 2026", "sub"),
       Spacer(1, 10)]
 s.append(P("We are building a system where the owner gives instructions to <b>Claude</b> (an AI assistant), and Claude prepares the "
-           "work in Tally: orders, invoices, receipts, payments, manufacturing entries, journals and reports. "
+           "work in Tally: orders, invoices, receipts, payments, stock journals, journals and reports. "
            "<b>Nothing reaches the books until a person approves it</b>, and every entry is checked again after it is posted."))
 s.append(P("To make that work, the system has to know exactly how <b>our</b> books are kept. Please answer every question as it "
            "is done today, using the <b>exact names</b> as they appear in Tally. If something doesn't apply, write <b>N/A</b>. "
@@ -130,7 +130,7 @@ overview = [["Part", "Topic", "Who", "Time"],
             ["5", "Buying: purchase orders to supplier payment", "Purchase + accounts", "20 min"],
             ["6", "Selling: orders, dispatch, invoices, returns", "Sales + accounts", "20 min"],
             ["7", "Bank, cash, receipts and payments", "Accounts", "15 min"],
-            ["8", "Manufacturing and stock movements", "Production + stores", "25 min"],
+            ["8", "Stock movements (production is not entered in Tally)", "Stores + accounts", "15 min"],
             ["9", "Expenses, TDS/TCS, salaries and month-end", "Accounts", "20 min"],
             ["10", "GST compliance: returns, e-invoice, e-way bill", "Accounts / CA", "15 min"],
             ["11", "Rules for creating new masters", "Accountant + owner", "10 min"],
@@ -305,20 +305,13 @@ questions("Bank reconciliation", [
 ])
 
 # ------------------------------------------------------------------ 8
-part("Manufacturing and stock movements")
-questions("Factory", [
-    "List of finished products made in-house, and which are bought ready-made (trading)",
-    "How is production entered in Tally today: Stock Journal, Manufacturing Journal, a month-end adjustment, or not at all?",
-    "Is the Bill of Materials (BOM) entered in Tally for every finished product? If not, where is it kept (Excel, paper, software) and who maintains it?",
-    "Is there one BOM per product, or different BOMs per pack size / batch size / plant?",
-    "How often does a BOM change (recipe or packaging change)? Who approves the change?",
-    "How is raw and packing material consumption entered: from the BOM, from actual issue slips, or adjusted at month-end?",
-    "Standard batch size for each product (e.g. 500 kg mix → how many packs of each size)",
-    "How often is production entered (per batch, daily, weekly)?",
-    "Standard wastage / process loss per product (%), and how it is recorded",
-    "By-products or scrap: are they recorded and sold? Which ledgers / items?",
+part("Stock movements", "Manufacturing is not recorded in Tally. We still need to know how stock moves in Tally, so Claude never mis-reads it.")
+questions("How finished goods get into stock", [
+    "If production isn't entered in Tally, how do finished goods come into stock in Tally (Stock Journal, Receipt Note, Purchase, opening/physical stock adjustment)?",
+    "What are the 'PRODUCTION LINE' and 'EXPORT PRODUCTION' voucher types (set up under Purchase Order) used for, and who enters them?",
+    "Stock Journals are used a lot (149 on 6 March 2026). What are they used for: transfers, consumption of raw material, conversions, write-offs?",
+    "How is consumption of raw and packing material reflected in Tally, if at all?",
     "Is any work done by job workers (material sent out and returned)? How is it entered?",
-    "Are labour, power and overheads added to the cost of finished goods in Tally?",
 ])
 questions("Stock movements and checks", [
     "Transfers between godowns: Stock Journal or Delivery/Receipt Note?",
@@ -381,7 +374,7 @@ t = box_table(ppl, [36 * mm, 28 * mm, 20 * mm, W - 116 * mm, 32 * mm], zebra=Fal
 t.setStyle(TableStyle([("BOTTOMPADDING", (0, 1), (-1, -1), 12)]))
 s.extend([t, Spacer(1, 8)])
 lim = [["Voucher type", "Second approver needed above (Rs.)", "Who is the second approver?"]] + [[v, "", ""] for v in [
-    "Purchase Order", "Purchase", "Sales", "Credit / Debit Note", "Receipt", "Payment", "Journal", "Manufacturing / Stock Journal"]]
+    "Purchase Order", "Purchase", "Sales", "Credit / Debit Note", "Receipt", "Payment", "Journal", "Stock Journal"]]
 t = box_table(lim, [W * 0.36, W * 0.30, W * 0.34], zebra=False)
 t.setStyle(TableStyle([("BOTTOMPADDING", (0, 1), (-1, -1), 8)]))
 s.extend([t, Spacer(1, 4)])
@@ -392,8 +385,6 @@ part("Documents to attach", "Copies or photos are fine. Mark each one when attac
 s.append(checklist([
     "Printed format of our <b>sales invoice</b>, <b>purchase order</b>, <b>credit note</b> and <b>debit note</b> (one sample each)",
     "Current <b>price list</b> for each price level (Excel or PDF)",
-    "The <b>Bill of Materials</b> for every finished product, if it is not already entered in Tally: batch size, each raw and packing material with quantity and unit, wastage %, and pack sizes produced",
-    "A sample <b>production batch sheet</b> or material issue slip, as used in the factory",
     "List of <b>active customers and suppliers</b> with their type, state and price level (Excel is fine)",
     "Any written <b>SOPs or checklists</b> the accounts team follows (month-end, GST filing, purchase approval)",
     "Last month's <b>GSTR-1 and GSTR-3B</b> summary (to check our GST calculations match)",
@@ -407,8 +398,7 @@ part("Set up masters in the TEST copy", "The sample vouchers in Part 15 need the
 s.append(checklist([
     "<b>Batches:</b> F11 (Features) → Inventory → turn on batch-wise details, expiry dates and manufacturing dates.",
     "Choose <b>2 finished goods</b> and set <i>Maintain in batches = Yes</i> and <i>Use expiry dates = Yes</i>: ________________________ and ________________________",
-    "<b>Order processing, Receipt/Delivery Notes and BOM</b> turned on (F11), if they aren't already.",
-    "<b>BOM</b> present in the TEST copy for at least one finished good (enter it if it isn't in Tally yet): ________________________",
+    "<b>Order processing and Receipt/Delivery Notes</b> turned on (F11), if they aren't already.",
     "<b>Price levels:</b> at least 2 exist, each with a price list for a few items.",
     "<b>Party A</b> (Gujarat) on price level 1: ________________________",
     "<b>Party B</b> on price level 2: ________________________",
@@ -459,8 +449,8 @@ groups = [
         ("Payment", "Petty cash expense"),
         ("Contra", "Cash deposited into bank"),
     ]),
-    ("Factory", [
-        ("Manufacturing Journal", "Produce the BOM item from Part 14 using its BOM: raw and packing material consumed, finished goods into a batch, with wastage"),
+    ("Stock", [
+        ("Stock Journal", "One Stock Journal of the kind entered most often today (whatever it is normally used for)"),
         ("Stock Journal", "Transfer finished goods from one godown to another"),
         ("Stock Journal", "Write off damaged / expired stock"),
     ]),
