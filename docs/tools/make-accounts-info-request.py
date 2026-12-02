@@ -149,7 +149,7 @@ part("Make a TEST copy of the company", new_page=True)
 s.append(checklist([
     "Take a backup of the live company: <b>Data → Backup</b>.",
     "Restore it into a <b>separate data folder</b>, for example <b>D:\\TallyData-TEST</b> (<b>Data → Restore</b>). Never restore over the live data folder.",
-    "Open the restored copy and rename it: <b>Alt+K (Company) → Alter</b>. Suggested name: <b>Baijay International Private Limited TEST</b>.",
+    "Open the restored copy and rename it: <b>Alt+K (Company) → Alter</b>. Suggested name: <b>BAIJAY INTERNATIONAL PRIVATE LIMITED TEST</b>.",
     "Exact TEST company name (spelling, spaces and capitals must match Tally): ______________________________________________",
     "Data folder path of the TEST copy: ______________________________________________",
 ]))

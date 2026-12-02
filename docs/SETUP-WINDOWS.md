@@ -18,7 +18,7 @@ All development and fixture capture happens on a copy, never on the live company
 2. Restore it into a **separate data folder**, for example `D:\TallyData-TEST`
    (**Data → Restore**, choose the new folder as destination).
 3. Open the restored copy and rename it so it is unmistakable:
-   **Alt+K (Company) → Alter** → change the name to e.g. `Baijay International Private Limited TEST`.
+   **Alt+K (Company) → Alter** → change the name to e.g. `BAIJAY INTERNATIONAL PRIVATE LIMITED TEST`.
    The capture script refuses to run against a company whose name does not contain `TEST`.
 4. Keep the live and test data folders separate so they can't be mixed up.
 
@@ -123,7 +123,7 @@ With TallyPrime running and the TEST company **open**:
 
 ```powershell
 cd C:\tally-bridge
-pnpm capture-fixtures --company "Baijay International Private Limited TEST" --from 2026-10-01 --to 2026-10-31
+pnpm capture-fixtures --company "BAIJAY INTERNATIONAL PRIVATE LIMITED TEST" --from 2026-10-01 --to 2026-10-31
 ```
 
 - `--company` must match the name in Tally **exactly**.
@@ -165,7 +165,7 @@ coming. File: `%APPDATA%\Claude\claude_desktop_config.json`
       "env": {
         "TALLY_HOST": "127.0.0.1",
         "TALLY_PORT": "9000",
-        "DEFAULT_COMPANY": "Baijay International Private Limited TEST",
+        "DEFAULT_COMPANY": "BAIJAY INTERNATIONAL PRIVATE LIMITED TEST",
         "DB_PATH": "C:\\tally-bridge\\data\\tally-bridge.sqlite"
       }
     }
