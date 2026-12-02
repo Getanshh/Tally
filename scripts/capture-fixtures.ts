@@ -17,6 +17,8 @@
  *   --probe-dates YYYY-MM-DD  try each date style (DATE_STYLES) with a ONE-DAY Day Book and
  *               report which one Tally honours; captures nothing else
  *   --date-style  date style for this run (default: DEFAULT_DATE_STYLE)
+ *   --sample-days YYYY-MM-DD,YYYY-MM-DD,…  capture the Day Book for just these days and KEEP ONLY
+ *               the SAMPLE vouchers from each (everything else that day is discarded)
  *   --samples-only  fetch only vouchers whose Reference/Narration contains "SAMPLE"
  *   --chunk     month (default) or week: size of each voucher / Day Book request
  *   --min-free  stop before a request if free memory is below this % (default 25)
@@ -36,6 +38,7 @@ import { freemem, totalmem } from "node:os";
 import { parseArgs } from "node:util";
 import { monthRanges, weekRanges } from "./lib/month-ranges";
 import { describeDates, voucherDates } from "./lib/voucher-dates";
+import { keepMarkedVouchers } from "./lib/keep-marked";
 import {
   DATE_STYLES,
   DEFAULT_DATE_STYLE,
@@ -68,6 +71,7 @@ const { values } = parseArgs({
     "i-confirm-this-is-a-test-copy": { type: "boolean", default: false },
     "samples-only": { type: "boolean", default: false },
     "probe-dates": { type: "string" },
+    "sample-days": { type: "string" },
     "date-style": { type: "string" },
     chunk: { type: "string", default: "month" },
     pause: { type: "string", default: "1500" },
@@ -281,6 +285,74 @@ if (values["probe-dates"]) {
       const msg = err instanceof Error ? err.message : String(err);
       console.log(`FAILED: ${msg}`);
       lines.push(`| ${style} | FAILED: ${msg.replace(/\|/g, "/")} | |`);
+      if (err instanceof TallyUnreachableError || err instanceof TallyTimeoutError) break;
+    }
+    await new Promise((r) => setTimeout(r, pauseMs));
+  }
+  writeFileSync(join(outDir, "SUMMARY.md"), lines.join("\n") + "\n", "utf8");
+  console.log(`\nDone. See ${join(outDir, "SUMMARY.md")}`);
+  process.exit(0);
+}
+
+if (values["sample-days"]) {
+  const days = values["sample-days"]
+    .split(",")
+    .map((d) => d.trim())
+    .filter(Boolean);
+  for (const d of days) toTallyDate(d);
+  console.log(
+    `Capturing SAMPLE vouchers from ${days.length} day(s), one Day Book per day (style ${dateStyle}):\n`,
+  );
+  const lines: string[] = [
+    `# SAMPLE vouchers by day`,
+    ``,
+    `| Day | Tally returned | SAMPLE kept | Note |`,
+    `|---|---|---|---|`,
+  ];
+  for (const day of days) {
+    if (freePct() < minFreePct) {
+      console.log(`✖ Stopping: only ${freePct()}% memory free.`);
+      lines.push(``, `Stopped early: low memory before ${day}.`);
+      break;
+    }
+    const req = requestCatalog.report(company, REPORTS.DAY_BOOK, day, day, dateStyle);
+    const xml = buildExportEnvelope(req);
+    process.stdout.write(`• ${day}   `);
+    try {
+      const res = await client.exportRaw(xml);
+      const counts = voucherDates(res.raw);
+      const want = toTallyDate(day);
+      const wrongDay = counts.size > 0 && ![...counts.keys()].every((k) => k === want);
+      const kept = keepMarkedVouchers(res.raw, "SAMPLE");
+      const name = `sample-day-${day}`;
+      const vars = req.staticVariables ?? {};
+      const text = (v: (typeof vars)[string] | undefined) => (typeof v === "string" ? v : v?.value);
+      writeFixture(
+        name,
+        {
+          name,
+          match: {
+            tallyRequest: "Export",
+            type: req.type,
+            id: req.id,
+            company,
+            fromDate: text(vars.SVFROMDATE),
+            toDate: text(vars.SVTODATE),
+          },
+          synthetic: false,
+          capturedAt: new Date().toISOString(),
+          notes: `Day Book ${day}, filtered to SAMPLE vouchers (${kept.kept} kept, ${kept.dropped} others discarded)`,
+        },
+        kept.xml,
+        xml,
+      );
+      const note = wrongDay ? `WRONG DAY: Tally sent ${describeDates(counts)}` : "";
+      console.log(`${describeDates(counts)} → kept ${kept.kept} SAMPLE${note ? `  ⚠ ${note}` : ""}`);
+      lines.push(`| ${day} | ${describeDates(counts)} | ${kept.kept} | ${note} |`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.log(`FAILED: ${msg}`);
+      lines.push(`| ${day} | FAILED: ${msg.replace(/\|/g, "/")} | | |`);
       if (err instanceof TallyUnreachableError || err instanceof TallyTimeoutError) break;
     }
     await new Promise((r) => setTimeout(r, pauseMs));
