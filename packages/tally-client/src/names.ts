@@ -109,6 +109,20 @@ export const HEALTH_COMPUTE = {
 /** Banner returned by a plain GET to the Tally port. VERIFY-ON-TALLY */
 export const SERVER_BANNER_PATTERN = /(Tally\S*(?:\s?Prime)?|Tally\.ERP\s*9)[^<]*Server is Running/i;
 
+/**
+ * Filters for the voucher collection. A Voucher collection may ignore SVFROMDATE/SVTODATE
+ * and return the whole company (R9) — on a real company that ran a laptop out of memory —
+ * so the date range is also enforced with an explicit filter. VERIFY-ON-TALLY: both formulas.
+ */
+export const VOUCHER_FILTERS = {
+  DATE_RANGE: { name: "TBInDateRange", expr: "$Date >= ##SVFromDate AND $Date <= ##SVToDate" },
+  /** Only vouchers whose Reference or Narration contains the marker (e.g. "SAMPLE"). */
+  marker: (marker: string) => ({
+    name: "TBHasMarker",
+    expr: `$Reference CONTAINS "${marker}" OR $Narration CONTAINS "${marker}"`,
+  }),
+} as const;
+
 /** Response tags of an import (write) result. Parsing only — this package never sends imports. */
 export const IMPORT_RESULT_TAGS = {
   CREATED: "CREATED",

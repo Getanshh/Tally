@@ -7,7 +7,9 @@ import {
   OBJECT_TYPES,
   REPORTS,
   STATIC_VARS,
+  VOUCHER_FILTERS,
 } from "./names";
+import { TallyInputError } from "./errors";
 import type { ExportRequest } from "./envelope";
 import { toTallyDate } from "./values";
 
@@ -211,44 +213,64 @@ export const requestCatalog = {
     }),
   }),
   /** Full vouchers of all types in a date range — used to learn sign conventions & optional flag. */
-  vouchers: (company: string, fromIso: string, toIso: string): ExportRequest => ({
-    type: ENVELOPE.TYPE_COLLECTION,
-    id: COLLECTIONS.VOUCHERS,
-    company,
-    staticVariables: {
-      [STATIC_VARS.FROM_DATE]: toTallyDate(fromIso),
-      [STATIC_VARS.TO_DATE]: toTallyDate(toIso),
-    },
-    tdl: buildCollectionTdl({
-      name: COLLECTIONS.VOUCHERS,
-      type: OBJECT_TYPES.VOUCHER,
-      fetch: [
-        "DATE",
-        "GUID",
-        "ALTERID",
-        "MASTERID",
-        "VOUCHERTYPENAME",
-        "VOUCHERNUMBER",
-        "REFERENCE",
-        "REFERENCEDATE",
-        "PARTYLEDGERNAME",
-        "PARTYGSTIN",
-        "PLACEOFSUPPLY",
-        "STATENAME",
-        "NARRATION",
-        "ISOPTIONAL",
-        "ISCANCELLED",
-        "ISINVOICE",
-        "PERSISTEDVIEW",
-        "VCHENTRYMODE",
-        "AMOUNT",
-        "ALLLEDGERENTRIES.*",
-        "LEDGERENTRIES.*",
-        "ALLINVENTORYENTRIES.*",
-        "INVENTORYENTRIES.*",
-      ],
-    }),
-  }),
+  /**
+   * Full vouchers in a date range — used to learn sign conventions & the optional flag.
+   * `marker` (letters, digits, "-" only) keeps only vouchers whose Reference/Narration contains it.
+   */
+  vouchers: (
+    company: string,
+    fromIso: string,
+    toIso: string,
+    opts: { marker?: string } = {},
+  ): ExportRequest => {
+    if (opts.marker !== undefined && !/^[A-Za-z0-9-]{1,30}$/.test(opts.marker)) {
+      throw new TallyInputError(`Voucher marker may only contain letters, digits and "-": ${opts.marker}`);
+    }
+    const filters = [
+      VOUCHER_FILTERS.DATE_RANGE,
+      ...(opts.marker ? [VOUCHER_FILTERS.marker(opts.marker)] : []),
+    ];
+    return {
+      type: ENVELOPE.TYPE_COLLECTION,
+      id: COLLECTIONS.VOUCHERS,
+      company,
+      staticVariables: {
+        [STATIC_VARS.FROM_DATE]: toTallyDate(fromIso),
+        [STATIC_VARS.TO_DATE]: toTallyDate(toIso),
+      },
+      tdl: buildCollectionTdl({
+        name: COLLECTIONS.VOUCHERS,
+        type: OBJECT_TYPES.VOUCHER,
+        filters: filters.map((f) => f.name),
+        formulas: Object.fromEntries(filters.map((f) => [f.name, f.expr])),
+        fetch: [
+          "DATE",
+          "GUID",
+          "ALTERID",
+          "MASTERID",
+          "VOUCHERTYPENAME",
+          "VOUCHERNUMBER",
+          "REFERENCE",
+          "REFERENCEDATE",
+          "PARTYLEDGERNAME",
+          "PARTYGSTIN",
+          "PLACEOFSUPPLY",
+          "STATENAME",
+          "NARRATION",
+          "ISOPTIONAL",
+          "ISCANCELLED",
+          "ISINVOICE",
+          "PERSISTEDVIEW",
+          "VCHENTRYMODE",
+          "AMOUNT",
+          "ALLLEDGERENTRIES.*",
+          "LEDGERENTRIES.*",
+          "ALLINVENTORYENTRIES.*",
+          "INVENTORYENTRIES.*",
+        ],
+      }),
+    };
+  },
   report: (company: string, reportName: string, fromIso?: string, toIso?: string): ExportRequest => ({
     type: ENVELOPE.TYPE_DATA,
     id: reportName,

@@ -12,6 +12,27 @@ export interface MonthRange {
 
 const ISO = /^(\d{4})-(\d{2})-(\d{2})$/;
 
+/** Split each month further into 7-day chunks (labels like "2025-04-w1"). */
+export function weekRanges(fromIso: string, toIso: string): MonthRange[] {
+  const out: MonthRange[] = [];
+  for (const mo of monthRanges(fromIso, toIso)) {
+    let start = mo.from;
+    let n = 1;
+    while (start <= mo.to) {
+      const d = new Date(`${start}T00:00:00Z`);
+      d.setUTCDate(d.getUTCDate() + 6);
+      const endCandidate = d.toISOString().slice(0, 10);
+      const end = endCandidate > mo.to ? mo.to : endCandidate;
+      out.push({ label: `${mo.label}-w${n}`, from: start, to: end });
+      const next = new Date(`${end}T00:00:00Z`);
+      next.setUTCDate(next.getUTCDate() + 1);
+      start = next.toISOString().slice(0, 10);
+      n++;
+    }
+  }
+  return out;
+}
+
 export function monthRanges(fromIso: string, toIso: string): MonthRange[] {
   const f = ISO.exec(fromIso);
   const t = ISO.exec(toIso);

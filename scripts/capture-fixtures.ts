@@ -14,6 +14,9 @@
  *   --host/--port  Tally address (default: TALLY_HOST/TALLY_PORT env or 127.0.0.1:9000)
  *   --timeout   per-request timeout in ms (default 120000 — some reports are slow)
  *   --out       output directory (default ./captured-fixtures/<timestamp>)
+ *   --samples-only  fetch only vouchers whose Reference/Narration contains "SAMPLE"
+ *   --chunk     month (default) or week: size of each voucher / Day Book request
+ *   --pause     ms to wait between requests so Tally can free memory (default 1500)
  *   --only      comma-separated subset of capture names; "vouchers" or "report-day-book"
  *               selects all their monthly parts (e.g. vouchers-2025-04)
  *
@@ -26,11 +29,13 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { monthRanges } from "./lib/month-ranges";
+import { monthRanges, weekRanges } from "./lib/month-ranges";
 import {
   REPORTS,
   TallyReadClient,
   TallyResponseError,
+  TallyTimeoutError,
+  TallyUnreachableError,
   buildExportEnvelope,
   connectionConfigFromEnv,
   type ExportRequest,
@@ -52,6 +57,9 @@ const { values } = parseArgs({
     out: { type: "string" },
     only: { type: "string" },
     "i-confirm-this-is-a-test-copy": { type: "boolean", default: false },
+    "samples-only": { type: "boolean", default: false },
+    chunk: { type: "string", default: "month" },
+    pause: { type: "string", default: "1500" },
   },
 });
 
@@ -96,7 +104,10 @@ interface Capture {
   notes: string;
 }
 
-const months = monthRanges(from, to);
+if (values.chunk !== "month" && values.chunk !== "week") fail(`--chunk must be "month" or "week"`);
+const months = values.chunk === "week" ? weekRanges(from, to) : monthRanges(from, to);
+const pauseMs = Number(values.pause);
+const marker = values["samples-only"] ? "SAMPLE" : undefined;
 
 const reportCaptures: Capture[] = Object.entries(REPORTS).flatMap(([key, report]): Capture[] => {
   const name = `report-${key.toLowerCase().replace(/_/g, "-")}`;
@@ -154,8 +165,8 @@ const captures: Capture[] = [
   },
   ...months.map((mo) => ({
     name: `vouchers-${mo.label}`,
-    request: requestCatalog.vouchers(company, mo.from, mo.to),
-    notes: `All vouchers ${mo.from}..${mo.to}: sign conventions, optional flag, GST lines, batch allocations.`,
+    request: requestCatalog.vouchers(company, mo.from, mo.to, marker ? { marker } : {}),
+    notes: `${marker ? `Only vouchers marked ${marker}` : "All vouchers"} ${mo.from}..${mo.to}: sign conventions, optional flag, GST lines, batch allocations.`,
   })),
   ...reportCaptures,
 ];
@@ -180,7 +191,9 @@ function writeFixture(name: string, meta: Record<string, unknown>, response: str
 
 console.log(`Tally:   ${client.url}`);
 console.log(`Company: ${company}`);
-console.log(`Range:   ${from} .. ${to} (vouchers and Day Book in ${months.length} monthly parts)`);
+console.log(
+  `Range:   ${from} .. ${to} (vouchers and Day Book in ${months.length} ${values.chunk === "week" ? "weekly" : "monthly"} parts${marker ? ", SAMPLE vouchers only" : ""})`,
+);
 console.log(`Output:  ${outDir}\n`);
 
 // 1. Health: banner + loaded companies. Refuse to continue if the company isn't loaded.
@@ -227,7 +240,11 @@ const allCaptures: Capture[] = [
   ...selected,
 ];
 
+let stoppedEarly: string | null = null;
+let first = true;
 for (const cap of allCaptures) {
+  if (!first && pauseMs > 0) await new Promise((r) => setTimeout(r, pauseMs));
+  first = false;
   process.stdout.write(`• ${cap.name.padEnd(28)} `);
   let xml: string;
   try {
@@ -286,6 +303,14 @@ for (const cap of allCaptures) {
       summary.push(`| ${cap.name} | Tally error: ${err.message.replace(/\|/g, "/")} | | | ${ms} |`);
     } else {
       console.log(`FAILED: ${err instanceof Error ? err.message : String(err)}`);
+      if (err instanceof TallyUnreachableError || err instanceof TallyTimeoutError) {
+        const after = await client.health();
+        if (!after.reachable) {
+          summary.push(`| ${cap.name} | FAILED: ${err.message.replace(/\|/g, "/")} | | | ${ms} |`);
+          stoppedEarly = `Tally stopped responding during "${cap.name}" (it may have crashed or run out of memory). Restart Tally, open the TEST company, and re-run with --only for the remaining items, or with --chunk week.`;
+          break;
+        }
+      }
       summary.push(
         `| ${cap.name} | FAILED: ${(err instanceof Error ? err.message : String(err)).replace(/\|/g, "/")} | | | ${ms} |`,
       );
@@ -299,5 +324,11 @@ summary.push(
   `These files contain data from the test company (party names, GSTINs, amounts).`,
   `Review them before committing or sending. Nothing in this folder was written to Tally.`,
 );
+if (stoppedEarly) summary.push(``, `## Stopped early`, stoppedEarly);
 writeFileSync(join(outDir, "SUMMARY.md"), summary.join("\n") + "\n", "utf8");
-console.log(`\nDone. See ${join(outDir, "SUMMARY.md")}`);
+if (stoppedEarly) {
+  console.log(`\n✖ ${stoppedEarly}\n  Everything captured so far is saved in ${outDir}`);
+  process.exitCode = 2;
+} else {
+  console.log(`\nDone. See ${join(outDir, "SUMMARY.md")}`);
+}

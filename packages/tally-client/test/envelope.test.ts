@@ -108,3 +108,20 @@ describe("buildCollectionTdl", () => {
     expect(textOf(findFirst(root, "SYSTEM"))).toBe('$Parent = "Sundry Debtors"');
   });
 });
+
+describe("voucher request filters", () => {
+  it("always enforces the date range, and the SAMPLE marker when asked", () => {
+    const plain = buildExportEnvelope(requestCatalog.vouchers("C", "2025-04-01", "2025-04-30"));
+    expect(plain).toContain("TBInDateRange");
+    expect(plain).not.toContain("TBHasMarker");
+    const marked = buildExportEnvelope(
+      requestCatalog.vouchers("C", "2025-04-01", "2025-04-30", { marker: "SAMPLE" }),
+    );
+    expect(marked).toContain("<FILTERS>TBInDateRange, TBHasMarker</FILTERS>");
+    expect(marked).toContain("$Reference CONTAINS &quot;SAMPLE&quot;");
+    expect(() => assertReadOnlyEnvelope(marked)).not.toThrow();
+  });
+  it("refuses markers that could break out of the TDL formula", () => {
+    expect(() => requestCatalog.vouchers("C", "2025-04-01", "2025-04-30", { marker: 'X" OR 1=1' })).toThrow();
+  });
+});
