@@ -46,6 +46,7 @@ export const COLLECTIONS = {
   VOUCHER_TYPES: "TBVoucherTypes",
   CURRENCIES: "TBCurrencies",
   VOUCHERS: "TBVouchers",
+  VOUCHER_INDEX: "TBVoucherIndex",
 } as const;
 
 /** Tally object type names used in <TYPE> of inline collections. */
@@ -125,10 +126,10 @@ export const VOUCHER_FILTERS = {
 } as const;
 
 /**
- * How dates are sent in static variables. Observed on TallyPrime 6 (2026-12-02): plain
- * `<SVFROMDATE>20250401</SVFROMDATE>` was IGNORED — Day Book returned the company's last
- * date instead. The other styles are candidates; `capture-fixtures --probe-dates` tests them.
- * VERIFY-ON-TALLY: which style works, then make it the default.
+ * How dates are sent in static variables. Probed on TallyPrime 6 (2026-12-02) with a one-day
+ * Day Book: ymd, ymd-typed and dmy-typed were IGNORED (Tally returned the company's last date);
+ * only dmy-typed-current was honoured. VERIFY-ON-TALLY: still to confirm for multi-day ranges
+ * and for collections (not just Day Book).
  *   ymd               <SVFROMDATE>20250401</SVFROMDATE>
  *   ymd-typed         <SVFROMDATE TYPE="Date">20250401</SVFROMDATE>
  *   dmy-typed         <SVFROMDATE TYPE="Date">1-Apr-2025</SVFROMDATE>
@@ -136,7 +137,7 @@ export const VOUCHER_FILTERS = {
  */
 export const DATE_STYLES = ["ymd", "ymd-typed", "dmy-typed", "dmy-typed-current"] as const;
 export type DateStyle = (typeof DATE_STYLES)[number];
-export const DEFAULT_DATE_STYLE: DateStyle = "ymd-typed";
+export const DEFAULT_DATE_STYLE: DateStyle = "dmy-typed-current";
 export const DATE_VAR_TYPE = "Date";
 
 /** Response tags of an import (write) result. Parsing only — this package never sends imports. */

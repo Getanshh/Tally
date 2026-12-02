@@ -34,8 +34,8 @@ describe("fixture loading & matching", () => {
       type: "Data",
       id: "Day Book",
       company: "Ram & Co",
-      fromDate: "20260401",
-      toDate: "20260430",
+      fromDate: "1-Apr-2026",
+      toDate: "30-Apr-2026",
     });
   });
 

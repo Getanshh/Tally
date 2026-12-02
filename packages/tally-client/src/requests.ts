@@ -296,6 +296,49 @@ export const requestCatalog = {
       }),
     };
   },
+  /**
+   * LIGHT list of vouchers in a range: identity fields only, no ledger or inventory lines.
+   * Used to find vouchers (e.g. the SAMPLE ones) without the heavy full-voucher export that
+   * hung Tally. `marker` keeps only vouchers whose Reference/Narration contains it.
+   */
+  voucherIndex: (
+    company: string,
+    fromIso: string,
+    toIso: string,
+    opts: { marker?: string; dateStyle?: DateStyle } = {},
+  ): ExportRequest => {
+    if (opts.marker !== undefined && !/^[A-Za-z0-9-]{1,30}$/.test(opts.marker)) {
+      throw new TallyInputError(`Voucher marker may only contain letters, digits and "-": ${opts.marker}`);
+    }
+    const filters = [
+      VOUCHER_FILTERS.DATE_RANGE,
+      ...(opts.marker ? [VOUCHER_FILTERS.marker(opts.marker)] : []),
+    ];
+    return {
+      type: ENVELOPE.TYPE_COLLECTION,
+      id: COLLECTIONS.VOUCHER_INDEX,
+      company,
+      staticVariables: dateVars(fromIso, toIso, opts.dateStyle),
+      tdl: buildCollectionTdl({
+        name: COLLECTIONS.VOUCHER_INDEX,
+        type: OBJECT_TYPES.VOUCHER,
+        fetch: [
+          "DATE",
+          "VOUCHERTYPENAME",
+          "VOUCHERNUMBER",
+          "REFERENCE",
+          "NARRATION",
+          "PARTYLEDGERNAME",
+          "ISOPTIONAL",
+          "ISCANCELLED",
+          "GUID",
+          "MASTERID",
+        ],
+        filters: filters.map((f) => f.name),
+        formulas: Object.fromEntries(filters.map((f) => [f.name, f.expr])),
+      }),
+    };
+  },
   report: (
     company: string,
     reportName: string,

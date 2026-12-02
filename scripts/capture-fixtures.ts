@@ -17,6 +17,9 @@
  *   --probe-dates YYYY-MM-DD  try each date style (DATE_STYLES) with a ONE-DAY Day Book and
  *               report which one Tally honours; captures nothing else
  *   --date-style  date style for this run (default: DEFAULT_DATE_STYLE)
+ *   --voucher-index  LIGHT list of vouchers (date, type, number, reference) for --from..--to in
+ *               --chunk parts; with --samples-only Tally returns only SAMPLE vouchers. Prints the
+ *               SAMPLE vouchers found and the --sample-days list to capture them in full
  *   --sample-days YYYY-MM-DD,YYYY-MM-DD,…  capture the Day Book for just these days and KEEP ONLY
  *               the SAMPLE vouchers from each (everything else that day is discarded)
  *   --samples-only  fetch only vouchers whose Reference/Narration contains "SAMPLE"
@@ -39,6 +42,7 @@ import { parseArgs } from "node:util";
 import { monthRanges, weekRanges } from "./lib/month-ranges";
 import { describeDates, voucherDates } from "./lib/voucher-dates";
 import { keepMarkedVouchers } from "./lib/keep-marked";
+import { indexRows, isMarked, isoFromYmd } from "./lib/index-rows";
 import {
   DATE_STYLES,
   DEFAULT_DATE_STYLE,
@@ -72,6 +76,7 @@ const { values } = parseArgs({
     "samples-only": { type: "boolean", default: false },
     "probe-dates": { type: "string" },
     "sample-days": { type: "string" },
+    "voucher-index": { type: "boolean", default: false },
     "date-style": { type: "string" },
     chunk: { type: "string", default: "month" },
     pause: { type: "string", default: "1500" },
@@ -292,6 +297,106 @@ if (values["probe-dates"]) {
   writeFileSync(join(outDir, "SUMMARY.md"), lines.join("\n") + "\n", "utf8");
   console.log(`\nDone. See ${join(outDir, "SUMMARY.md")}`);
   process.exit(0);
+}
+
+if (values["voucher-index"]) {
+  console.log(
+    `Light voucher list, ${months.length} part(s)${marker ? ", SAMPLE vouchers only" : ""} (style ${dateStyle}):\n`,
+  );
+  const found: { date: string; type: string; number: string; reference: string }[] = [];
+  const lines: string[] = [
+    `# Voucher index ${from}..${to}`,
+    ``,
+    `| Part | Vouchers | SAMPLE found |`,
+    `|---|---|---|`,
+  ];
+  let total = 0;
+  let stopped = "";
+  for (const mo of months) {
+    if (freePct() < minFreePct) {
+      stopped = `Stopped before ${mo.label}: only ${freePct()}% memory free.`;
+      break;
+    }
+    const req = requestCatalog.voucherIndex(company, mo.from, mo.to, {
+      dateStyle,
+      ...(marker ? { marker } : {}),
+    });
+    const xml = buildExportEnvelope(req);
+    process.stdout.write(`• ${mo.label.padEnd(14)} `);
+    try {
+      const res = await client.exportRaw(xml);
+      const rows = indexRows(res.raw);
+      const outside = rows.filter((r) => r.date < toTallyDate(mo.from) || r.date > toTallyDate(mo.to)).length;
+      const hits = rows.filter((r) => isMarked(r, "SAMPLE"));
+      found.push(
+        ...hits.map((r) => ({
+          date: r.date,
+          type: r.type,
+          number: r.number,
+          reference: r.reference || r.narration.slice(0, 40),
+        })),
+      );
+      total += rows.length;
+      const name = `voucher-index-${mo.label}`;
+      // Only SAMPLE rows are saved when --samples-only; otherwise the light list is saved as-is.
+      writeFixture(
+        name,
+        {
+          name,
+          synthetic: false,
+          capturedAt: new Date().toISOString(),
+          notes: `Light voucher index ${mo.from}..${mo.to}${marker ? " (SAMPLE only)" : ""}`,
+        },
+        res.raw,
+        xml,
+      );
+      const warn = outside ? `  ⚠ ${outside} outside the requested dates` : "";
+      console.log(`${rows.length} vouchers, ${hits.length} SAMPLE, ${res.durationMs} ms${warn}`);
+      lines.push(`| ${mo.label} | ${rows.length} | ${hits.length}${warn} |`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.log(`FAILED: ${msg}`);
+      lines.push(`| ${mo.label} | FAILED: ${msg.replace(/\|/g, "/")} | |`);
+      if (err instanceof TallyUnreachableError || err instanceof TallyTimeoutError) {
+        stopped = `Tally stopped responding during ${mo.label}.`;
+        break;
+      }
+    }
+    await new Promise((r) => setTimeout(r, pauseMs));
+  }
+  const seen = new Set<string>();
+  const unique = found.filter((f) => {
+    const k = `${f.date}|${f.type}|${f.number}|${f.reference}`;
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+  found.length = 0;
+  found.push(...unique);
+  found.sort((a, b) => (a.date + a.reference).localeCompare(b.date + b.reference));
+  const days = [...new Set(found.map((f) => isoFromYmd(f.date)))];
+  lines.push(
+    ``,
+    `Total vouchers listed: ${total}`,
+    ``,
+    `## SAMPLE vouchers found (${found.length})`,
+    ``,
+    `| Date | Type | No. | Reference |`,
+    `|---|---|---|---|`,
+  );
+  for (const f of found) lines.push(`| ${isoFromYmd(f.date)} | ${f.type} | ${f.number} | ${f.reference} |`);
+  if (days.length) lines.push(``, `Capture them in full with:`, ``, `--sample-days ${days.join(",")}`);
+  if (stopped) lines.push(``, `## Stopped early`, stopped);
+  writeFileSync(join(outDir, "SUMMARY.md"), lines.join("\n") + "\n", "utf8");
+  console.log(
+    `\nListed ${total} vouchers; found ${found.length} SAMPLE voucher(s) on ${days.length} day(s).`,
+  );
+  for (const f of found)
+    console.log(`  ${isoFromYmd(f.date)}  ${f.type.padEnd(24)} ${f.number.padEnd(8)} ${f.reference}`);
+  if (days.length) console.log(`\nNext, capture them in full with:\n  --sample-days ${days.join(",")}`);
+  if (stopped) console.log(`\n✖ ${stopped}`);
+  console.log(`\nSee ${join(outDir, "SUMMARY.md")}`);
+  process.exit(stopped ? 2 : 0);
 }
 
 if (values["sample-days"]) {
