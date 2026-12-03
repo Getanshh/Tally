@@ -148,3 +148,17 @@ describe("date styles", () => {
     expect(toTallyDisplayDate("2025-12-31")).toBe("31-Dec-2025");
   });
 });
+
+describe("current-date override (Educational mode)", () => {
+  it("sends a separate SVCURRENTDATE while keeping the requested range", () => {
+    const xml = buildExportEnvelope({
+      type: "Data",
+      id: "Day Book",
+      company: "C",
+      staticVariables: dateVars("2025-04-14", "2025-04-30", "dmy-typed-current", "2025-04-01"),
+    });
+    expect(xml).toContain('<SVFROMDATE TYPE="Date">14-Apr-2025</SVFROMDATE>');
+    expect(xml).toContain('<SVTODATE TYPE="Date">30-Apr-2025</SVTODATE>');
+    expect(xml).toContain('<SVCURRENTDATE TYPE="Date">1-Apr-2025</SVCURRENTDATE>');
+  });
+});

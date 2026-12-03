@@ -22,6 +22,12 @@ export function dateVars(
   fromIso: string | undefined,
   toIso: string | undefined,
   style: DateStyle = DEFAULT_DATE_STYLE,
+  /**
+   * Override for Tally's "current date" (dmy-typed-current only). Educational-mode TallyPrime
+   * accepts only the 1st, 2nd or 31st as current date and returns nothing (or another day)
+   * otherwise, so callers pass e.g. the 1st of the month there. Default: the "to" date.
+   */
+  currentIso?: string,
 ): Record<string, StaticVarValue> {
   const fmt = (iso: string): StaticVarValue => {
     switch (style) {
@@ -37,7 +43,8 @@ export function dateVars(
   const out: Record<string, StaticVarValue> = {};
   if (fromIso) out[STATIC_VARS.FROM_DATE] = fmt(fromIso);
   if (toIso) out[STATIC_VARS.TO_DATE] = fmt(toIso);
-  if (style === "dmy-typed-current" && toIso) out[STATIC_VARS.CURRENT_DATE] = fmt(toIso);
+  const current = currentIso ?? toIso;
+  if (style === "dmy-typed-current" && current) out[STATIC_VARS.CURRENT_DATE] = fmt(current);
   return out;
 }
 
@@ -249,7 +256,7 @@ export const requestCatalog = {
     company: string,
     fromIso: string,
     toIso: string,
-    opts: { marker?: string; dateStyle?: DateStyle } = {},
+    opts: { marker?: string; dateStyle?: DateStyle; currentDate?: string } = {},
   ): ExportRequest => {
     if (opts.marker !== undefined && !/^[A-Za-z0-9-]{1,30}$/.test(opts.marker)) {
       throw new TallyInputError(`Voucher marker may only contain letters, digits and "-": ${opts.marker}`);
@@ -262,7 +269,7 @@ export const requestCatalog = {
       type: ENVELOPE.TYPE_COLLECTION,
       id: COLLECTIONS.VOUCHERS,
       company,
-      staticVariables: dateVars(fromIso, toIso, opts.dateStyle),
+      staticVariables: dateVars(fromIso, toIso, opts.dateStyle, opts.currentDate),
       tdl: buildCollectionTdl({
         name: COLLECTIONS.VOUCHERS,
         type: OBJECT_TYPES.VOUCHER,
@@ -305,7 +312,7 @@ export const requestCatalog = {
     company: string,
     fromIso: string,
     toIso: string,
-    opts: { marker?: string; dateStyle?: DateStyle } = {},
+    opts: { marker?: string; dateStyle?: DateStyle; currentDate?: string } = {},
   ): ExportRequest => {
     if (opts.marker !== undefined && !/^[A-Za-z0-9-]{1,30}$/.test(opts.marker)) {
       throw new TallyInputError(`Voucher marker may only contain letters, digits and "-": ${opts.marker}`);
@@ -318,7 +325,7 @@ export const requestCatalog = {
       type: ENVELOPE.TYPE_COLLECTION,
       id: COLLECTIONS.VOUCHER_INDEX,
       company,
-      staticVariables: dateVars(fromIso, toIso, opts.dateStyle),
+      staticVariables: dateVars(fromIso, toIso, opts.dateStyle, opts.currentDate),
       tdl: buildCollectionTdl({
         name: COLLECTIONS.VOUCHER_INDEX,
         type: OBJECT_TYPES.VOUCHER,
@@ -345,11 +352,12 @@ export const requestCatalog = {
     fromIso?: string,
     toIso?: string,
     dateStyle?: DateStyle,
+    currentDate?: string,
   ): ExportRequest => ({
     type: ENVELOPE.TYPE_DATA,
     id: reportName,
     company,
-    staticVariables: dateVars(fromIso, toIso, dateStyle),
+    staticVariables: dateVars(fromIso, toIso, dateStyle, currentDate),
   }),
 } as const;
 

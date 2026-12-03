@@ -26,6 +26,9 @@
  *               SAMPLE vouchers found and the --sample-days list to capture them in full
  *   --sample-days YYYY-MM-DD,YYYY-MM-DD,…  capture the Day Book for just these days and KEEP ONLY
  *               the SAMPLE vouchers from each (everything else that day is discarded)
+ *   --educational  Tally is in Educational mode: it only accepts the 1st, 2nd or 31st as
+ *               "current date". Sends the 1st of the month as current date, and fetches other
+ *               days through a one-day voucher collection instead of the Day Book
  *   --samples-only  fetch only vouchers whose Reference/Narration contains "SAMPLE"
  *   --chunk     month (default) or week: size of each voucher / Day Book request
  *   --min-free  stop before a request if free memory is below this % (default 25)
@@ -83,6 +86,7 @@ const { values } = parseArgs({
     "sample-days": { type: "string" },
     "voucher-index": { type: "boolean", default: false },
     examples: { type: "boolean", default: false },
+    educational: { type: "boolean", default: false },
     "per-type": { type: "string", default: "2" },
     "max-days": { type: "string", default: "20" },
     "date-style": { type: "string" },
@@ -139,6 +143,11 @@ const dateStyle = (values["date-style"] ?? DEFAULT_DATE_STYLE) as DateStyle;
 if (!(DATE_STYLES as readonly string[]).includes(dateStyle))
   fail(`--date-style must be one of ${DATE_STYLES.join(", ")}`);
 const pauseMs = Number(values.pause);
+/** Educational mode: current date must be the 1st, 2nd or 31st, so use the 1st of the month. */
+const cur = (iso: string | undefined): string | undefined =>
+  values.educational && iso ? `${iso.slice(0, 8)}01` : undefined;
+const dayBookCanServe = (iso: string): boolean =>
+  !values.educational || ["01", "02", "31"].includes(iso.slice(8, 10));
 const minFreePct = Number(values["min-free"]);
 const freePct = (): number => Math.round((freemem() / totalmem()) * 100);
 const marker = values["samples-only"] ? "SAMPLE" : undefined;
@@ -148,7 +157,7 @@ const reportCaptures: Capture[] = Object.entries(REPORTS).flatMap(([key, report]
   if (key === "DAY_BOOK") {
     return months.map((mo) => ({
       name: `${name}-${mo.label}`,
-      request: requestCatalog.report(company, report, mo.from, mo.to, dateStyle),
+      request: requestCatalog.report(company, report, mo.from, mo.to, dateStyle, cur(mo.from)),
       notes: `Built-in report "${report}" for ${mo.from}..${mo.to}. VERIFY-ON-TALLY: report ID and output shape.`,
     }));
   }
@@ -157,8 +166,8 @@ const reportCaptures: Capture[] = Object.entries(REPORTS).flatMap(([key, report]
     {
       name,
       request: pointInTime
-        ? requestCatalog.report(company, report, undefined, to, dateStyle)
-        : requestCatalog.report(company, report, from, to, dateStyle),
+        ? requestCatalog.report(company, report, undefined, to, dateStyle, cur(to))
+        : requestCatalog.report(company, report, from, to, dateStyle, cur(from)),
       notes: `Built-in report "${report}" (TYPE=Data). VERIFY-ON-TALLY: report ID and output shape.`,
     },
   ];
@@ -199,7 +208,11 @@ const captures: Capture[] = [
   },
   ...months.map((mo) => ({
     name: `vouchers-${mo.label}`,
-    request: requestCatalog.vouchers(company, mo.from, mo.to, { dateStyle, ...(marker ? { marker } : {}) }),
+    request: requestCatalog.vouchers(company, mo.from, mo.to, {
+      dateStyle,
+      currentDate: cur(mo.from),
+      ...(marker ? { marker } : {}),
+    }),
     notes: `${marker ? `Only vouchers marked ${marker}` : "All vouchers"} ${mo.from}..${mo.to}: sign conventions, optional flag, GST lines, batch allocations.`,
   })),
   ...reportCaptures,
@@ -319,7 +332,9 @@ if (values.examples) {
     process.stdout.write(`• ${mo.label.padEnd(14)} `);
     try {
       const res = await client.exportRaw(
-        buildExportEnvelope(requestCatalog.voucherIndex(company, mo.from, mo.to, { dateStyle })),
+        buildExportEnvelope(
+          requestCatalog.voucherIndex(company, mo.from, mo.to, { dateStyle, currentDate: cur(mo.from) }),
+        ),
       );
       const got = indexRows(res.raw).filter(
         (r) => r.date >= toTallyDate(mo.from) && r.date <= toTallyDate(mo.to),
@@ -359,15 +374,25 @@ if (values.examples) {
     const req = requestCatalog.report(company, REPORTS.DAY_BOOK, day, day, dateStyle);
     const xml = buildExportEnvelope(req);
     try {
-      const res = await client.exportRaw(xml);
-      let kept = keepVouchersByKey(res.raw, p.keep);
+      let kept = { xml: "", kept: 0, dropped: 0 };
       let source = "Day Book";
       let usedXml = xml;
-      if (kept.kept === 0 && kept.dropped === 0) {
-        // Day Book came back empty for this day (seen on Educational-mode Tally for dates other
-        // than the 1st, 2nd and 31st). Fall back to a one-day full voucher collection.
-        process.stdout.write(`Day Book empty → voucher list for that day… `);
-        usedXml = buildExportEnvelope(requestCatalog.vouchers(company, day, day, { dateStyle }));
+      let dayBookOk = false;
+      if (dayBookCanServe(day)) {
+        const res = await client.exportRaw(xml);
+        const dates = voucherDates(res.raw);
+        // Tally may silently return ANOTHER day (seen on Educational mode): only trust it if
+        // every voucher is dated the day we asked for.
+        dayBookOk = dates.size > 0 && [...dates.keys()].every((k) => k === p.date);
+        if (dayBookOk) kept = keepVouchersByKey(res.raw, p.keep);
+        else process.stdout.write(`Day Book returned ${describeDates(dates)} → `);
+      }
+      if (!dayBookOk) {
+        // One-day full voucher collection (dates are honoured for collections).
+        process.stdout.write(`voucher list for that day… `);
+        usedXml = buildExportEnvelope(
+          requestCatalog.vouchers(company, day, day, { dateStyle, currentDate: cur(day) }),
+        );
         const vres = await client.exportRaw(usedXml);
         kept = keepVouchersByKey(vres.raw, p.keep);
         source = "voucher collection";
@@ -426,6 +451,7 @@ if (values["voucher-index"]) {
     }
     const req = requestCatalog.voucherIndex(company, mo.from, mo.to, {
       dateStyle,
+      currentDate: cur(mo.from),
       ...(marker ? { marker } : {}),
     });
     const xml = buildExportEnvelope(req);
