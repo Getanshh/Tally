@@ -1,4 +1,6 @@
-# Tally Bridge
+# TallyBridge
+
+**Claude is the interface. TallyBridge is the control centre, permission manager and execution bridge. Tally Prime is the accounting engine.** A multi-business product; see [`docs/PRODUCT.md`](docs/PRODUCT.md).
 
 Lets Claude read data from TallyPrime and prepare purchase orders and invoices **without ever
 posting an unreviewed entry**. Claude only creates _proposals_; a person approves each one in a
@@ -7,6 +9,7 @@ desktop app before it is posted, and every posted voucher is read back and verif
 > **Status: Phase 0 (scaffold & connectivity).** Nothing in this repository writes to Tally yet.
 
 - Rules every contributor (human or Claude) must follow: [`CLAUDE.md`](CLAUDE.md)
+- Product specification: [`docs/PRODUCT.md`](docs/PRODUCT.md)
 - Architecture (current): [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
 - Original brief: [`docs/SPEC.md`](docs/SPEC.md)
 - Business decisions: [`docs/DECISIONS.md`](docs/DECISIONS.md)

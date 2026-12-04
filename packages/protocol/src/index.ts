@@ -56,35 +56,140 @@ export const ExportParamsSchema = z.discriminatedUnion("kind", [
 ]);
 export type ExportParams = z.infer<typeof ExportParamsSchema>;
 
+/* ------------------------------------------------------------- authorisation */
+
+/** Authorisation levels per operation (docs/PRODUCT.md §5). */
+export const AUTH_LEVELS = ["off", "direct", "confirm", "approval"] as const;
+export type AuthLevel = (typeof AUTH_LEVELS)[number];
+
+const totp = z.string().regex(/^\d{6}$/, "authenticator codes are 6 digits");
+const userId = z.string().regex(/^[A-Za-z0-9_-]{4,64}$/);
+
+/** One person's authenticator code, entered in the TallyBridge app (never in Claude). */
+export const CodeEntrySchema = z.strictObject({
+  userId,
+  code: totp,
+  at: z.iso.datetime(),
+});
+export type CodeEntry = z.infer<typeof CodeEntrySchema>;
+
+/**
+ * How a write is authorised. The agent checks it against its own signed policy:
+ * - direct:   no code; only if the policy allows this user/operation/amount (D19)
+ * - confirm:  the requester's own code
+ * - approval: one or two approvers' codes (never the requester's), D20
+ */
+export const AuthorisationSchema = z.discriminatedUnion("level", [
+  z.strictObject({ level: z.literal("direct"), policyVersion: z.number().int().positive() }),
+  z.strictObject({
+    level: z.literal("confirm"),
+    policyVersion: z.number().int().positive(),
+    requester: CodeEntrySchema,
+  }),
+  z.strictObject({
+    level: z.literal("approval"),
+    policyVersion: z.number().int().positive(),
+    approvals: z.array(CodeEntrySchema).min(1).max(2),
+  }),
+]);
+export type Authorisation = z.infer<typeof AuthorisationSchema>;
+
 /* -------------------------------------------------------------- write operation */
 
-/** One approver's confirmation: their id and the 6-digit authenticator code they typed. */
-export const ApprovalSchema = z.strictObject({
-  approverId: z.string().min(1).max(64),
-  code: z.string().regex(/^\d{6}$/, "authenticator codes are 6 digits"),
-  approvedAt: z.iso.datetime(),
-});
-export type Approval = z.infer<typeof ApprovalSchema>;
+/** Deliberately no "delete" (D18). */
+export const WRITE_ACTIONS = ["create", "alter", "cancel"] as const;
+export const WRITE_TARGETS = ["voucher", "ledger", "stockItem"] as const;
 
-export const PostApprovedParamsSchema = z.strictObject({
-  proposalId: id,
-  /** SHA-256 (hex) of the canonical proposal JSON; the agent recomputes and compares it. */
-  proposalHash: z.string().regex(/^[0-9a-f]{64}$/),
-  /** The proposal itself. Its detailed schema arrives with packages/core in Phase 2. */
-  proposal: z.record(z.string(), z.unknown()),
-  approvals: z.array(ApprovalSchema).min(1).max(3),
+export const ExecuteParamsSchema = z
+  .strictObject({
+    requestId: id,
+    requestedBy: userId,
+    action: z.enum(WRITE_ACTIONS),
+    target: z.enum(WRITE_TARGETS),
+    company: companyName,
+    /** SHA-256 (hex) of the canonical proposal JSON; the agent recomputes and compares it. */
+    proposalHash: z.string().regex(/^[0-9a-f]{64}$/),
+    /** The proposal itself. Its detailed schema arrives with packages/core in Phase 2. */
+    proposal: z.record(z.string(), z.unknown()),
+    /** For alter/cancel: Tally's ALTERID when the request was made; the agent refuses if it changed. */
+    expectedAlterId: z.string().regex(/^\d+$/).optional(),
+    authorisation: AuthorisationSchema,
+  })
+  .superRefine((p, ctx) => {
+    if (p.action !== "create" && p.authorisation.level !== "approval") {
+      ctx.addIssue({ code: "custom", message: "alter and cancel always need level 'approval' (D18)" });
+    }
+    if (p.action !== "create" && p.expectedAlterId === undefined) {
+      ctx.addIssue({ code: "custom", message: "alter and cancel need expectedAlterId" });
+    }
+    if (p.authorisation.level === "approval") {
+      const people = p.authorisation.approvals.map((a) => a.userId);
+      if (people.includes(p.requestedBy))
+        ctx.addIssue({ code: "custom", message: "nobody approves their own request" });
+      if (new Set(people).size !== people.length)
+        ctx.addIssue({ code: "custom", message: "two approvals must be two people" });
+    }
+    if (p.authorisation.level === "confirm" && p.authorisation.requester.userId !== p.requestedBy) {
+      ctx.addIssue({ code: "custom", message: "confirm must be the requester's own code" });
+    }
+  });
+export type ExecuteParams = z.infer<typeof ExecuteParamsSchema>;
+
+/* ------------------------------------------------------------ signed policy */
+
+export const PolicyRuleSchema = z.strictObject({
+  /** e.g. "create:purchaseOrder", "create:sales:CDS B2B SALES", "alter:voucher" */
+  operation: z.string().regex(/^(read|create|alter|cancel):[A-Za-z0-9 :()/_-]{1,80}$/),
+  level: z.enum(AUTH_LEVELS),
+  /** For "direct": the largest amount (paise) that may run without a code. */
+  directCapPaise: z.number().int().nonnegative().optional(),
+  /** Optional per-user override; can only be stricter than the business rule. */
+  userId: userId.optional(),
 });
-export type PostApprovedParams = z.infer<typeof PostApprovedParamsSchema>;
+
+export const PolicySchema = z
+  .strictObject({
+    version: z.number().int().positive(),
+    writeEnabled: z.boolean(),
+    writeAllowedCompanies: z.array(companyName).max(20),
+    secondApprovalThresholdPaise: z.number().int().nonnegative(),
+    superAdmin: userId,
+    approvers: z.array(userId).max(50),
+    rules: z.array(PolicyRuleSchema).max(500),
+  })
+  .superRefine((p, ctx) => {
+    for (const r of p.rules) {
+      if (/^(alter|cancel):/.test(r.operation) && r.level !== "approval" && r.level !== "off") {
+        ctx.addIssue({
+          code: "custom",
+          message: `${r.operation}: alter/cancel can only be 'approval' or 'off' (D18)`,
+        });
+      }
+      if (r.level === "direct" && r.directCapPaise === undefined) {
+        ctx.addIssue({ code: "custom", message: `${r.operation}: 'direct' needs directCapPaise (D19)` });
+      }
+    }
+  });
+export type Policy = z.infer<typeof PolicySchema>;
+
+/** A policy change: the agent applies it only with a valid Super Admin code. */
+export const ApplyPolicyParamsSchema = z.strictObject({
+  policy: PolicySchema,
+  policyHash: z.string().regex(/^[0-9a-f]{64}$/),
+  superAdminCode: CodeEntrySchema,
+});
+export type ApplyPolicyParams = z.infer<typeof ApplyPolicyParamsSchema>;
 
 /* ------------------------------------------------------------------- messages */
 
 export const OperationSchema = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("health") }),
   z.strictObject({ op: z.literal("export"), params: ExportParamsSchema }),
-  z.strictObject({ op: z.literal("postApproved"), params: PostApprovedParamsSchema }),
+  z.strictObject({ op: z.literal("execute"), params: ExecuteParamsSchema }),
+  z.strictObject({ op: z.literal("applyPolicy"), params: ApplyPolicyParamsSchema }),
 ]);
 export type Operation = z.infer<typeof OperationSchema>;
-export const OPERATION_NAMES = ["health", "export", "postApproved"] as const;
+export const OPERATION_NAMES = ["health", "export", "execute", "applyPolicy"] as const;
 
 /** cloud → agent */
 export const RequestSchema = z.strictObject({
@@ -103,6 +208,9 @@ export const ErrorSchema = z.strictObject({
     "BAD_REQUEST",
     "NOT_ALLOWED",
     "APPROVAL_INVALID",
+    "POLICY_DENIED",
+    "RECORD_CHANGED",
+    "DUPLICATE",
     "VALIDATION_FAILED",
     "LOW_MEMORY",
     "INTERNAL",
@@ -126,19 +234,27 @@ export const HelloSchema = z.strictObject({
   type: z.literal("hello"),
   protocolVersion: z.literal(PROTOCOL_VERSION),
   agentId: id,
+  /** The business this agent belongs to (also bound to its token on the cloud side). */
+  businessId: id,
   agentVersion: z.string().max(40),
+  /** Version of the signed policy the agent is enforcing (0 = none yet: writes refused). */
+  policyVersion: z.number().int().nonnegative(),
   tallyReachable: z.boolean(),
   companies: z.array(z.string()).max(50),
-  /** Companies this agent will post to (its own local whitelist), for display only. */
-  writeAllowedCompanies: z.array(z.string()).max(20),
-  writeEnabled: z.boolean(),
 });
 export type Hello = z.infer<typeof HelloSchema>;
 
 /** agent → cloud, unsolicited */
 export const EventSchema = z.strictObject({
   type: z.literal("event"),
-  event: z.enum(["tallyOnline", "tallyOffline", "postStarted", "postFinished", "lowMemory"]),
+  event: z.enum([
+    "tallyOnline",
+    "tallyOffline",
+    "executeStarted",
+    "executeFinished",
+    "policyApplied",
+    "lowMemory",
+  ]),
   at: z.iso.datetime(),
   detail: z.string().max(500).optional(),
 });
