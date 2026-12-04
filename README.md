@@ -7,7 +7,9 @@ desktop app before it is posted, and every posted voucher is read back and verif
 > **Status: Phase 0 (scaffold & connectivity).** Nothing in this repository writes to Tally yet.
 
 - Rules every contributor (human or Claude) must follow: [`CLAUDE.md`](CLAUDE.md)
-- Full specification: [`docs/SPEC.md`](docs/SPEC.md)
+- Architecture (current): [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
+- Original brief: [`docs/SPEC.md`](docs/SPEC.md)
+- Business decisions: [`docs/DECISIONS.md`](docs/DECISIONS.md)
 - Windows/Tally setup and fixture capture: [`docs/SETUP-WINDOWS.md`](docs/SETUP-WINDOWS.md)
 - Things still to confirm on real Tally: [`docs/VERIFY.md`](docs/VERIFY.md)
 - MCP tools (planned): [`docs/TOOLS.md`](docs/TOOLS.md)

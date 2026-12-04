@@ -45,6 +45,15 @@ importers:
         specifier: ^4.1.0
         version: 4.6.7
 
+  packages/protocol:
+    dependencies:
+      '@tally-bridge/tally-client':
+        specifier: workspace:*
+        version: link:../tally-client
+      zod:
+        specifier: ^4.1.0
+        version: 4.6.7
+
   packages/tally-client:
     dependencies:
       fast-xml-parser:

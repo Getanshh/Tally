@@ -1,5 +1,9 @@
 # Windows setup (Tally server)
 
+> Architecture: an agent on the Tally computer dials out to our cloud server. See
+> [`ARCHITECTURE.md`](ARCHITECTURE.md). Steps 1–5 below are for **capturing fixtures** during
+> development; the finished system needs only the agent (step 6).
+
 This guide covers Phase 0: enabling Tally's XML port, installing the tools, and capturing
 fixtures from the **TEST** company. Phase 1 adds the Claude Desktop configuration (preview at
 the end).
@@ -151,26 +155,19 @@ is never committed by accident. Review it, then zip it and share it privately.
 pnpm mock-tally --port 9100 --fixtures captured-fixtures\<timestamp>
 ```
 
-## 6. Claude Desktop configuration (Phase 1 preview)
+## 6. The Tally Bridge agent (Phase 1, planned)
 
-The MCP server does not exist yet; this is the planned configuration so you can see what's
-coming. File: `%APPDATA%\Claude\claude_desktop_config.json`
+There is **no Claude Desktop on the Tally server** (owner decision D15). Instead, the administrator
+installs one program, the **Tally Bridge agent**, as a Windows service. It:
 
-```json
-{
-  "mcpServers": {
-    "tally": {
-      "command": "node",
-      "args": ["C:\\tally-bridge\\apps\\mcp-server\\dist\\index.js"],
-      "env": {
-        "TALLY_HOST": "127.0.0.1",
-        "TALLY_PORT": "9000",
-        "DEFAULT_COMPANY": "BAIJAY INTERNATIONAL PRIVATE LIMITED TEST",
-        "DB_PATH": "C:\\tally-bridge\\data\\tally-bridge.sqlite"
-      }
-    }
-  }
-}
-```
+- connects **out** to our cloud server over HTTPS (port 443); no inbound port is opened;
+- talks to Tally only on `localhost:9000`;
+- accepts only a fixed list of named operations, and posts only entries whose approval
+  (the approver's authenticator code) it has checked itself.
 
-Restart Claude Desktop after editing. Phase 1 will also offer a one-click `.mcpb` bundle.
+You then use Claude from your phone, laptop or browser (claude.ai with our custom connector), and
+approve entries in the Tally Bridge web app. See [`ARCHITECTURE.md`](ARCHITECTURE.md).
+
+What the administrator will be asked for: install the agent (single installer, Node.js built in);
+allow outbound HTTPS to the cloud host; keep port 9000 closed to the internet; keep Tally running
+with the company open; a Tally user for posting; a backed-up folder for the agent's settings and log.

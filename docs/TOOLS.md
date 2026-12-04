@@ -1,5 +1,10 @@
 # MCP tools
 
+> Architecture: these tools are served by the **cloud MCP server** (`apps/cloud`) to Claude on
+> claude.ai (web, mobile) as a custom connector. Read tools are answered by the **agent** on the
+> Tally computer through its allow-listed `export`/`health` operations; proposal tools never reach
+> Tally. See [`ARCHITECTURE.md`](ARCHITECTURE.md).
+>
 > Phase 0: **no MCP server exists yet.** This page lists the planned tools so the shape is
 > agreed before Phase 1. Each tool will get its input schema, an example response and its
 > failure messages here as it is implemented.

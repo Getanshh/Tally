@@ -4,19 +4,20 @@ import tseslint from "typescript-eslint";
 import globals from "globals";
 
 /**
- * SAFETY RULE 1 (see CLAUDE.md): the MCP server must have NO code path that writes to Tally.
- * It may never import the voucher-posting package or the raw write-capable transport.
- * A test in Phase 2 enforces the same thing independently of lint.
+ * SAFETY RULE 1 (see CLAUDE.md, docs/ARCHITECTURE.md): only apps/agent may write to Tally.
+ * Everything else (apps/cloud, packages/core, packages/protocol, scripts, …) may never import the
+ * posting package or the raw write-capable transport. test/architecture.test.ts enforces the same
+ * thing independently of lint.
  */
 const MCP_SERVER_FORBIDDEN_IMPORTS = [
   {
     group: ["@tally-bridge/poster", "@tally-bridge/poster/*", "**/packages/poster/**"],
-    message: "SAFETY RULE 1: apps/mcp-server must never import the poster package (it writes to Tally).",
+    message: "SAFETY RULE 1: only apps/agent may import the poster package (it writes to Tally).",
   },
   {
     group: ["@tally-bridge/tally-client/transport", "**/tally-client/src/transport*"],
     message:
-      "SAFETY RULE 1: apps/mcp-server must use TallyReadClient only, never the raw transport (it can send imports).",
+      "SAFETY RULE 1: only apps/agent and packages/poster may use the raw transport (it can send imports). Use TallyReadClient.",
   },
 ];
 
@@ -39,7 +40,8 @@ export default tseslint.config(
     },
   },
   {
-    files: ["apps/mcp-server/**/*.ts", "apps/mcp-server/**/*.tsx"],
+    files: ["**/*.ts", "**/*.tsx"],
+    ignores: ["apps/agent/**", "packages/poster/**", "packages/tally-client/**"],
     rules: {
       "no-restricted-imports": ["error", { patterns: MCP_SERVER_FORBIDDEN_IMPORTS }],
     },
