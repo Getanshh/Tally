@@ -1,0 +1,18 @@
+{
+  "name": "@tally-bridge/poster",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Builds Tally import XML from checked entries, posts it (never retried) and compares the read-back. Only apps/agent may use it.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@tally-bridge/core": "workspace:*",
+    "@tally-bridge/protocol": "workspace:*",
+    "@tally-bridge/tally-client": "workspace:*"
+  }
+}
