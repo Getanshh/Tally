@@ -11,6 +11,12 @@ export interface LedgerMaster {
   state: string | null;
   /** Bill-wise details on (debtors/creditors usually). Null when Tally didn't say. */
   billWise: boolean | null;
+  /** Party's price level (D2), if any. */
+  priceLevel?: string | null;
+  /** Tax ledgers: e.g. "GST". */
+  taxType?: string | null;
+  /** GST tax ledgers: "Central Tax", "State Tax", "Integrated Tax". */
+  gstDutyHead?: string | null;
 }
 
 export interface GroupMaster {
@@ -37,7 +43,8 @@ export interface MasterSnapshot {
 }
 
 /** What a ledger is, from its group chain. */
-export type LedgerNature = "debtor" | "creditor" | "bank" | "bankOD" | "cash" | "tax" | "other";
+export type LedgerNature =
+  "debtor" | "creditor" | "bank" | "bankOD" | "cash" | "tax" | "sales" | "purchase" | "other";
 
 /** Tally's predefined groups that decide a ledger's nature. VERIFY-ON-TALLY (W3). */
 const NATURE_BY_GROUP: Readonly<Record<string, LedgerNature>> = {
@@ -48,6 +55,8 @@ const NATURE_BY_GROUP: Readonly<Record<string, LedgerNature>> = {
   "bank occ a/c": "bankOD",
   "cash-in-hand": "cash",
   "duties & taxes": "tax",
+  "sales accounts": "sales",
+  "purchase accounts": "purchase",
 };
 
 export const isCashOrBank = (n: LedgerNature): boolean => n === "bank" || n === "bankOD" || n === "cash";

@@ -4,7 +4,7 @@
  */
 import type { AccountingVoucherClass, AccountingVoucherProposal, BillRef } from "@tally-bridge/protocol";
 import type { Checked, Issue } from "./check";
-import { isCashOrBank, isParty, type LedgerNature, type Masters } from "./masters";
+import { isCashOrBank, isParty, type LedgerNature, type Masters, type VoucherTypeMaster } from "./masters";
 import { MoneyError, formatRupees, parseRupees } from "./money";
 import { candidates } from "./names";
 
@@ -45,6 +45,54 @@ export interface VoucherCheckOptions {
   today: string;
 }
 
+/** The voucher type must exist exactly, be based on `expectedBase` and be active. */
+export function checkVoucherType(
+  name: string,
+  expectedBase: string,
+  m: Masters,
+  issues: Issue[],
+): VoucherTypeMaster | undefined {
+  const vt = m.voucherType(name);
+  if (!vt) {
+    issues.push({
+      field: "voucherType",
+      message: `There is no voucher type named exactly "${name}".`,
+      candidates: candidates(
+        m.voucherTypeNames.filter((n) => m.baseVoucherType(n) === expectedBase),
+        name,
+      ),
+    });
+    return undefined;
+  }
+  const base = m.baseVoucherType(vt.name);
+  if (base !== expectedBase)
+    issues.push({
+      field: "voucherType",
+      message: `"${vt.name}" is a ${base ?? "unknown"} voucher type, not a ${expectedBase} type.`,
+    });
+  if (!vt.active) issues.push({ field: "voucherType", message: `Voucher type "${vt.name}" is not active.` });
+  return vt;
+}
+
+/** Not before the books start; Educational Tally only takes the 1st, 2nd or 31st; future = warning. */
+export function checkVoucherDate(
+  date: string,
+  m: Masters,
+  opts: VoucherCheckOptions,
+  issues: Issue[],
+  warnings: string[],
+): void {
+  const booksFrom = m.snapshot.booksFrom;
+  if (booksFrom && date < booksFrom)
+    issues.push({ field: "date", message: `${date} is before the books start (${booksFrom}).` });
+  if (opts.educational && !["01", "02", "31"].includes(date.slice(8, 10)))
+    issues.push({
+      field: "date",
+      message: `Educational TallyPrime only accepts entries dated the 1st, 2nd or 31st of a month; ${date} would be refused.`,
+    });
+  if (date > opts.today) warnings.push(`The date ${date} is in the future.`);
+}
+
 export function checkAccountingVoucher(
   p: AccountingVoucherProposal,
   m: Masters,
@@ -53,42 +101,8 @@ export function checkAccountingVoucher(
   const issues: Issue[] = [];
   const warnings: string[] = [];
 
-  /* voucher type */
-  const vt = m.voucherType(p.voucherType);
-  const expectedBase = BASE_FOR_CLASS[p.voucherClass];
-  if (!vt) {
-    issues.push({
-      field: "voucherType",
-      message: `There is no voucher type named exactly "${p.voucherType}".`,
-      candidates: candidates(
-        m.voucherTypeNames.filter((n) => m.baseVoucherType(n) === expectedBase),
-        p.voucherType,
-      ),
-    });
-  } else {
-    const base = m.baseVoucherType(vt.name);
-    if (base !== expectedBase) {
-      issues.push({
-        field: "voucherType",
-        message: `"${vt.name}" is a ${base ?? "unknown"} voucher type, not a ${expectedBase} type.`,
-      });
-    }
-    if (!vt.active)
-      issues.push({ field: "voucherType", message: `Voucher type "${vt.name}" is not active.` });
-  }
-
-  /* date */
-  const booksFrom = m.snapshot.booksFrom;
-  if (booksFrom && p.date < booksFrom) {
-    issues.push({ field: "date", message: `${p.date} is before the books start (${booksFrom}).` });
-  }
-  if (opts.educational && !["01", "02", "31"].includes(p.date.slice(8, 10))) {
-    issues.push({
-      field: "date",
-      message: `Educational TallyPrime only accepts entries dated the 1st, 2nd or 31st of a month; ${p.date} would be refused.`,
-    });
-  }
-  if (p.date > opts.today) warnings.push(`The date ${p.date} is in the future.`);
+  const vt = checkVoucherType(p.voucherType, BASE_FOR_CLASS[p.voucherClass], m, issues);
+  checkVoucherDate(p.date, m, opts, issues, warnings);
 
   /* lines */
   const lines: VoucherLine[] = [];

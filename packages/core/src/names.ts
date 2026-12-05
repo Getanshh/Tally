@@ -31,14 +31,20 @@ export function candidates(names: readonly string[], text: string, limit = 5): s
     limit,
   ).matches.map((m) => m.name);
   if (ranked.length >= limit) return ranked;
+  const q = norm(text);
+  // Names the text contains ("Domestic Sales" → "Domestic").
+  const inside = names.filter((n) => !ranked.includes(n) && norm(n).length >= 3 && q.includes(norm(n)));
   const key = partyKey(text);
   const close = names
-    .filter((n) => !ranked.includes(n))
+    .filter((n) => !ranked.includes(n) && !inside.includes(n))
     .map((n) => [similarity(partyKey(n), key), n] as const)
     .filter(([s]) => s >= 0.75)
     .sort((a, b) => b[0] - a[0])
     .map(([, n]) => n);
-  return [...ranked, ...close].slice(0, limit);
+  const found = [...ranked, ...inside, ...close];
+  // A short list to choose from (godowns, sales ledgers…) is shown whole when nothing looks close.
+  if (found.length === 0 && names.length <= limit) return [...names];
+  return found.slice(0, limit);
 }
 
 const NOISE_WORDS = new Set([

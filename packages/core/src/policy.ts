@@ -36,7 +36,7 @@ export type PolicyDecision =
   { allowed: true; level: "direct" } | { allowed: false; level: "off" | "approval"; reason: string };
 
 export type WriteRequest =
-  | { kind: "accountingVoucher"; company: string; voucherType: string; amountPaise: number }
+  | { kind: "accountingVoucher" | "itemVoucher"; company: string; voucherType: string; amountPaise: number }
   | { kind: "party"; company: string };
 
 export function decideWrite(policy: WritePolicy, req: WriteRequest): PolicyDecision {
