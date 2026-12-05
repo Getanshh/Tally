@@ -19,6 +19,7 @@ import { startAgent, totpAt, type RunningAgent } from "@tally-bridge/agent";
 import type { AgentPolicy, SecureCall } from "@tally-bridge/protocol";
 import { startCloud, type RunningCloud } from "../src";
 import { PUSH_TEXT, type PushMessage } from "../src/push";
+import { ApiError, SecureError, createApi, pairWithAgent, sealedCall } from "@tally-bridge/app-client";
 
 const COMPANY = "Charliee TEST (Synthetic)";
 let cloud: RunningCloud;
@@ -229,6 +230,33 @@ describe("pairing and the encrypted channel through the cloud", () => {
     const r = await app.pair("TBP-AAAA-BBBB-CCCC", fake);
     expect(r.status).toBe(422);
     expect(r.body.error).toMatch(/isn't this agent's/);
+  });
+
+  it("the shared app client (desktop and mobile) talks to the agent the same way", async () => {
+    const base = `http://localhost:${cloud.port}/api`;
+    const asOwner = createApi(base, () => A.token);
+    const device = { deviceId: owner.deviceId, privateKey: owner.keys.privateKey, agentPublicKey: agentKey };
+    const me = await sealedCall<{ role: string }>(asOwner, A.companyId, device, { call: "whoami" }, agentKey);
+    expect(me.role).toBe("superAdmin");
+    // A different key reported by the cloud: nothing is sent.
+    await expect(
+      sealedCall(asOwner, A.companyId, device, { call: "whoami" }, "x".repeat(87)),
+    ).rejects.toMatchObject({ code: "AGENT_KEY_CHANGED" });
+    // Pairing with a key that isn't the agent's is refused before anything is stored.
+    const fake = await exportPublicKey((await generateKeyPair(true)).publicKey);
+    const err = await pairWithAgent(
+      createApi(base, () => K.token),
+      {
+        companyId: A.companyId,
+        code: "TBP-AAAA-BBBB-CCCC",
+        agentPublicKey: fake,
+        deviceName: "Phone",
+        extractable: true,
+      },
+    ).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect((err as ApiError).status).toBe(422);
+    expect(SecureError).toBeDefined();
   });
 
   it("another company can't reach this company's agent", async () => {

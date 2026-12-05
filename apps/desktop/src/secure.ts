@@ -7,16 +7,7 @@
  * - Every call is sealed for the agent; the cloud relays it but can't read or change it.
  *   Authenticator codes, backup codes and policy changes go only this way (safety rule 12).
  */
-import {
-  exportPublicKey,
-  generateKeyPair,
-  importPublicKey,
-  open,
-  pairingMac,
-  sameString,
-  seal,
-  type Envelope,
-} from "@tally-bridge/crypto";
+import { SecureError, pairWithAgent, sealedCall } from "@tally-bridge/app-client";
 import type { AgentPolicy, OperationKey, SecureCall } from "@tally-bridge/protocol";
 import { api } from "./api";
 
@@ -72,14 +63,7 @@ export async function forgetDevice(companyId: string, userId: string): Promise<v
 
 /* -------------------------------------------------------------------- pairing */
 
-export class SecureError extends Error {
-  constructor(
-    message: string,
-    readonly code: string,
-  ) {
-    super(message);
-  }
-}
+export { SecureError };
 
 /** Pair this installation with the agent using a one-time code. */
 export async function pairDevice(opts: {
@@ -89,32 +73,14 @@ export async function pairDevice(opts: {
   agentPublicKey: string;
   deviceName: string;
 }): Promise<{ device: PairedDevice; role: string }> {
-  const pair = await generateKeyPair(false);
-  const publicKey = await exportPublicKey(pair.publicKey);
-  const mac = await pairingMac(opts.code, "device", publicKey, opts.agentPublicKey);
-  const r = await api<{ deviceId: string; agentMac: string; role: string }>(
-    `/companies/${opts.companyId}/devices/pair`,
-    {
-      body: {
-        devicePublicKey: publicKey,
-        agentPublicKey: opts.agentPublicKey,
-        deviceName: opts.deviceName,
-        mac,
-      },
-    },
-  );
-  const want = await pairingMac(opts.code, "agent", opts.agentPublicKey, publicKey);
-  if (!sameString(want, r.agentMac))
-    throw new SecureError(
-      "The answer didn't come from your agent (its proof didn't match). Nothing was saved. Tell TallyBridge support.",
-      "AGENT_PROOF",
-    );
+  // The desktop's private key can't be exported; IndexedDB keeps the key object itself.
+  const r = await pairWithAgent(api, { ...opts, extractable: false });
   const device: PairedDevice = {
     key: keyOf(opts.companyId, opts.userId),
     deviceId: r.deviceId,
     deviceName: opts.deviceName,
-    privateKey: pair.privateKey,
-    publicKey,
+    privateKey: r.keys.privateKey,
+    publicKey: r.publicKey,
     agentPublicKey: opts.agentPublicKey,
     pairedAt: new Date().toISOString(),
   };
@@ -122,68 +88,20 @@ export async function pairDevice(opts: {
   return { device, role: r.role };
 }
 
-/* ---------------------------------------------------------------------- calls */
-
-const nonce = () => {
-  const b = crypto.getRandomValues(new Uint8Array(12));
-  return `n_${Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("")}`;
-};
-
-/**
- * One sealed call to the agent. `currentAgentKey` is what the cloud reports now; if it differs
- * from the key pinned at pairing, nothing is sent.
- */
-export async function secureCall<T = Record<string, unknown>>(
+/** One sealed call to the agent (see @tally-bridge/app-client). */
+export function secureCall<T = Record<string, unknown>>(
   companyId: string,
   device: PairedDevice,
   body: SecureCall,
   currentAgentKey: string | undefined,
 ): Promise<T> {
-  if (currentAgentKey && currentAgentKey !== device.agentPublicKey)
-    throw new SecureError(
-      "The agent on the Tally computer has a different key from the one this device paired with (reinstalled, or something is wrong). Nothing was sent. Pair this device again.",
-      "AGENT_KEY_CHANGED",
-    );
-  const agentPub = await importPublicKey(device.agentPublicKey);
-  const n = nonce();
-  const envelope = await seal(device.privateKey, agentPub, "toAgent", device.deviceId, {
-    nonce: n,
-    at: new Date().toISOString(),
-    body,
-  });
-  const r = await api<{ envelope: Envelope }>(`/companies/${companyId}/secure`, {
-    body: { deviceId: device.deviceId, envelope },
-  });
-  const answer = (await open(device.privateKey, agentPub, "toDevice", device.deviceId, r.envelope)) as {
-    nonce: string;
-    ok: boolean;
-    data?: T;
-    error?: { code: string; message: string };
-  };
-  if (answer.nonce !== n) throw new SecureError("The agent's answer didn't match this request.", "NONCE");
-  if (!answer.ok)
-    throw new SecureError(answer.error?.message ?? "The agent refused this.", answer.error?.code ?? "");
-  return answer.data as T;
+  return sealedCall<T>(api, companyId, device, body, currentAgentKey);
 }
 
 /* --------------------------------------------------------------------- shapes */
 
-export type AgentRole = "superAdmin" | "admin" | "user";
-export const agentRoleName: Record<AgentRole, string> = {
-  superAdmin: "Super Admin",
-  admin: "Admin",
-  user: "User",
-};
-
-export interface WhoAmI {
-  userId: string;
-  deviceId: string;
-  deviceName: string;
-  role: AgentRole;
-  authenticator: { enrolled: boolean; enrolledAt: string | null; backupCodesLeft: number };
-  policyVersion: number;
-  agentFingerprint: string;
-}
+export { agentRoleName } from "@tally-bridge/app-client";
+export type { AgentRole, WhoAmI } from "@tally-bridge/app-client";
 
 export interface DeviceRow {
   deviceId: string;

@@ -23,6 +23,7 @@
   },
   "devDependencies": {
     "@tally-bridge/agent": "workspace:*",
+    "@tally-bridge/app-client": "workspace:*",
     "@tally-bridge/crypto": "workspace:*",
     "@tally-bridge/mock-tally": "workspace:*",
     "@tally-bridge/tally-client": "workspace:*",

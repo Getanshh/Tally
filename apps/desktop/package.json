@@ -10,6 +10,7 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
+    "@tally-bridge/app-client": "workspace:*",
     "@tally-bridge/crypto": "workspace:*",
     "@tally-bridge/protocol": "workspace:*",
     "qrcode-generator": "2.0.4",

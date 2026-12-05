@@ -1,0 +1,17 @@
+{
+  "name": "@tally-bridge/app-client",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Shared client for the TallyBridge desktop and mobile apps: cloud API, pairing and sealed calls to the agent",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@tally-bridge/crypto": "workspace:*",
+    "@tally-bridge/protocol": "workspace:*"
+  }
+}

@@ -97,6 +97,9 @@ importers:
       '@tally-bridge/agent':
         specifier: workspace:*
         version: link:../agent
+      '@tally-bridge/app-client':
+        specifier: workspace:*
+        version: link:../../packages/app-client
       '@tally-bridge/crypto':
         specifier: workspace:*
         version: link:../../packages/crypto
@@ -118,6 +121,9 @@ importers:
 
   apps/desktop:
     dependencies:
+      '@tally-bridge/app-client':
+        specifier: workspace:*
+        version: link:../../packages/app-client
       '@tally-bridge/crypto':
         specifier: workspace:*
         version: link:../../packages/crypto
@@ -155,6 +161,15 @@ importers:
       zod:
         specifier: ^4.1.0
         version: 4.6.7
+
+  packages/app-client:
+    dependencies:
+      '@tally-bridge/crypto':
+        specifier: workspace:*
+        version: link:../crypto
+      '@tally-bridge/protocol':
+        specifier: workspace:*
+        version: link:../protocol
 
   packages/core:
     dependencies:

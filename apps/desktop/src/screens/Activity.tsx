@@ -1,24 +1,11 @@
 import { useState } from "react";
+import type { FullHistoryEntry } from "@tally-bridge/app-client";
 import { api, canSeeAll, opName, type AuditEvent, type HistoryEntry, type Overview } from "../api";
 import { Banner, PageHead, StatusPill, useAsync } from "../ui";
 import { Details, useNames } from "./Approvals";
 import { useDevice } from "./Devices";
 
-/** One entry of the agent's own history, as the sealed channel returns it (everything). */
-interface FullEntry {
-  seq: number;
-  at: string;
-  userId: string | null;
-  via: "claude" | "app" | "system";
-  source: string | null;
-  summary: string | null;
-  op: string;
-  detail: Record<string, unknown>;
-  status: "ok" | "error" | "refused";
-  durationMs: number;
-  error: string | null;
-  hash: string;
-}
+type FullEntry = FullHistoryEntry;
 
 const csvCell = (v: unknown): string => {
   const t = v === null || v === undefined ? "" : typeof v === "object" ? JSON.stringify(v) : String(v);

@@ -9,25 +9,8 @@ import { SecureError, loadDevice, secureCall } from "../secure";
 import { Banner, PageHead, useAsync } from "../ui";
 import { CodeField, useDevice, type DeviceHandle } from "./Devices";
 
-export interface ApprovalRequest {
-  previewId: string;
-  requestHash: string;
-  requestedBy: string;
-  requestedAt: string;
-  reason: string;
-  canDecide: boolean;
-  entryStatus: string;
-  result: Record<string, unknown> | null;
-  preview: Record<string, unknown>;
-  sentence: string;
-  level: "confirm" | "approval";
-  state: "pending" | "approved" | "rejected" | "expired";
-  needed: number;
-  approved: number;
-  superAdminOnly: boolean;
-  expiresAt: string;
-  decisions: { userId: string; at: string; decision: "approve" | "reject"; reason?: string }[];
-}
+export type { ApprovalRequest } from "@tally-bridge/app-client";
+import type { ApprovalRequest } from "@tally-bridge/app-client";
 
 type Filter = "toDecide" | "mine" | "recent";
 

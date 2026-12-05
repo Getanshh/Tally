@@ -21,73 +21,13 @@ export const session = {
   },
 };
 
-export class ApiError extends Error {
-  constructor(
-    message: string,
-    public readonly status: number,
-    public readonly body: Record<string, unknown>,
-  ) {
-    super(message);
-  }
-}
+export { ApiError, canSeeAll, roleName } from "@tally-bridge/app-client";
+export type { AgentLive, Member, Membership, Overview, Role, User } from "@tally-bridge/app-client";
+import { createApi, type AgentLive, type Role } from "@tally-bridge/app-client";
 
-export async function api<T>(path: string, opts: { method?: string; body?: unknown } = {}): Promise<T> {
-  const token = session.get();
-  const res = await fetch(`/api${path}`, {
-    method: opts.method ?? (opts.body !== undefined ? "POST" : "GET"),
-    headers: {
-      ...(opts.body !== undefined ? { "content-type": "application/json" } : {}),
-      ...(token ? { authorization: `Bearer ${token}` } : {}),
-    },
-    ...(opts.body !== undefined ? { body: JSON.stringify(opts.body) } : {}),
-  });
-  const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-  if (!res.ok)
-    throw new ApiError(
-      typeof body.error === "string" ? body.error : `Request failed (${res.status})`,
-      res.status,
-      body,
-    );
-  return body as T;
-}
+/** Through the dev proxy (and the Electron shell later): same origin, "/api". */
+export const api = createApi("/api", session.get);
 
-export type Role = "super_admin" | "admin" | "user" | "viewer";
-export const roleName: Record<Role, string> = {
-  super_admin: "Super Admin",
-  admin: "Admin",
-  user: "User",
-  viewer: "Viewer",
-};
-export interface User {
-  id: string;
-  email: string;
-  name: string;
-}
-export interface Membership {
-  companyId: string;
-  companyName: string;
-  role: Role;
-}
-export interface AgentLive {
-  agentId: string;
-  version: string;
-  tallyReachable: boolean;
-  companies: string[];
-  /** The agent's end-to-end encryption key (checked again by the agent when pairing). */
-  publicKey: string;
-  policyVersion: number;
-  pairingOpen: boolean;
-  connectedAt: string;
-  lastSeenAt: string;
-}
-export interface Overview {
-  company: { id: string; name: string; created_at: string } | null;
-  licence: { plan: string; status: string; seats: number; expires_at: string } | null;
-  members: number;
-  today: { requests: number; failed: number; activeUsers: number };
-  role: Role;
-  agent: { online: boolean; agents: AgentLive[] };
-}
 export interface HistoryEntry {
   seq: number;
   at: string;
@@ -100,14 +40,6 @@ export interface HistoryEntry {
   status: "ok" | "error" | "refused";
   durationMs: number;
   error: string | null;
-}
-export interface Member {
-  userId: string;
-  email: string;
-  name: string;
-  role: Role;
-  status: string;
-  createdAt: string;
 }
 export interface AgentRow {
   id: string;
@@ -128,7 +60,6 @@ export interface AuditEvent {
 }
 
 export const canManage = (r: Role): boolean => r === "super_admin";
-export const canSeeAll = (r: Role): boolean => r === "super_admin" || r === "admin";
 
 export function timeAgo(iso: string | null): string {
   if (!iso) return "never";
@@ -140,33 +71,4 @@ export function timeAgo(iso: string | null): string {
   return new Date(iso).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
 }
 
-const opNames: Record<string, string> = {
-  "read:status": "Checked Tally status",
-  "read:searchLedgers": "Searched ledgers",
-  "read:ledgerBalance": "Ledger balance",
-  "read:searchStockItems": "Searched stock items",
-  "read:listVouchers": "Listed vouchers",
-  "read:getVoucher": "Opened a voucher",
-  health: "Health check",
-  prepare: "Prepared an entry",
-  post: "Posted an entry",
-  pair: "Paired a device",
-  "local:pairingCode": "Pairing code made on the Tally computer",
-  "local:resetAuthenticator": "Authenticator reset on the Tally computer",
-  "secure:whoami": "App connected",
-  "secure:authenticator.begin": "Started authenticator setup",
-  "secure:authenticator.confirm": "Set up authenticator",
-  "secure:authenticator.recover": "Cleared authenticator with a backup code",
-  "secure:authenticator.reset": "Reset someone's authenticator",
-  "secure:policy.get": "Viewed permissions",
-  "secure:policy.apply": "Changed permissions",
-  "secure:devices.list": "Listed devices",
-  "secure:devices.invite": "Made a pairing code for someone",
-  "secure:devices.revoke": "Removed a device",
-  "secure:approvals.decide": "Approved a request",
-  "secure:approvals.reject": "Rejected or withdrew a request",
-  "read:purchaseOrders": "Listed purchase orders",
-  "read:purchaseOrder": "Opened a purchase order",
-  "read:entryStatus": "Checked an entry",
-};
-export const opName = (op: string): string => opNames[op] ?? op;
+export { opName } from "@tally-bridge/app-client";
