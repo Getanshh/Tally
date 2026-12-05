@@ -14,7 +14,7 @@ import {
   type Operation,
   type ReadQueryInput,
 } from "@tally-bridge/protocol";
-import { AgentOfflineError, AgentTimeoutError, type AgentHub } from "./hub";
+import { AgentOfflineError, AgentTimeoutError, LicenceError, type AgentHub } from "./hub";
 import type { Store, Role } from "./store";
 import { can } from "./store";
 import { RateLimiter, newToken } from "./security";
@@ -87,7 +87,7 @@ export function createMcpHandler(hub: AgentHub, store: Store) {
       return text(`${JSON.stringify(data, null, 2)}\n\n${sentence}`);
     } catch (err) {
       error =
-        err instanceof AgentOfflineError || err instanceof AgentTimeoutError
+        err instanceof AgentOfflineError || err instanceof AgentTimeoutError || err instanceof LicenceError
           ? err.message
           : `Unexpected error: ${String(err)}`;
       return text(error, true);
@@ -135,9 +135,11 @@ export function createMcpHandler(hub: AgentHub, store: Store) {
       );
     } catch (err) {
       error =
-        err instanceof AgentOfflineError || err instanceof AgentTimeoutError
-          ? `${err.message} If this was post_entry, the entry may or may not be in Tally: check with entry_status before trying again.`
-          : `Unexpected error: ${String(err)}`;
+        err instanceof LicenceError
+          ? `${err.message} Nothing was sent to Tally.`
+          : err instanceof AgentOfflineError || err instanceof AgentTimeoutError
+            ? `${err.message} If this was post_entry, the entry may or may not be in Tally: check with entry_status before trying again.`
+            : `Unexpected error: ${String(err)}`;
       return text(error, true);
     } finally {
       await store

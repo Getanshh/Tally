@@ -12,6 +12,7 @@ import { AgentHub } from "./hub";
 import { TallyBridgeOAuth } from "./oauth";
 import { createMcpHandler } from "./mcp";
 import { createApi } from "./api";
+import { createOperatorApi, OPERATOR_PAGE } from "./operator";
 import { ExpoPushSender, NoPushSender, PUSH_TEXT, type PushSender } from "./push";
 
 export interface RunningCloud {
@@ -108,6 +109,18 @@ export async function startCloud(
   });
 
   app.use("/api", createApi(store, hub));
+  app.use("/operator/api", createOperatorApi(store, cfg.operatorTokenSha256 ?? null));
+  app.get("/operator", (_req, res) => {
+    if (!cfg.operatorTokenSha256) {
+      res.status(404).send("Not found");
+      return;
+    }
+    res.setHeader(
+      "Content-Security-Policy",
+      "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'",
+    );
+    res.type("html").send(OPERATOR_PAGE);
+  });
 
   const server = createServer(app);
   hub.attach(server);

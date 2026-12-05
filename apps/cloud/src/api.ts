@@ -12,7 +12,7 @@ import {
   type Response as AgentResponse,
 } from "@tally-bridge/protocol";
 import type { AgentHub } from "./hub";
-import { AgentOfflineError, AgentTimeoutError } from "./hub";
+import { AgentOfflineError, AgentTimeoutError, LicenceError } from "./hub";
 import { can, ROLES, StoreError, type CompanyMembership, type Role, type Store, type User } from "./store";
 import { RateLimiter } from "./security";
 import { EXPO_TOKEN } from "./push";
@@ -141,6 +141,20 @@ export function createApi(store: Store, hub: AgentHub) {
     }),
   );
 
+  /** Delete my account (with my password). See Store.deleteAccount for what happens to companies. */
+  r.delete(
+    "/me",
+    authed,
+    wrap(async (req, res) => {
+      const { password: pw } = z.object({ password: z.string().min(1).max(200) }).parse(req.body);
+      if (!loginLimiter.allow(`delete|${req.user!.id}`))
+        throw new StoreError("Too many attempts. Wait a minute.", 429);
+      const out = await store.deleteAccount(req.user!.id, pw);
+      for (const cid of out.companies) hub.disconnectCompany(cid);
+      res.json({ deleted: true, companiesDeleted: out.companies.length });
+    }),
+  );
+
   r.post(
     "/companies",
     authed,
@@ -160,6 +174,22 @@ export function createApi(store: Store, hub: AgentHub) {
     wrap(async (req, res) => {
       const cid = req.membership!.companyId;
       res.json({ ...(await store.overview(cid)), role: req.membership!.role, agent: hub.status(cid) });
+    }),
+  );
+
+  /** Delete the company (Super Admin, with their password). */
+  r.delete(
+    "/companies/:companyId",
+    authed,
+    member(),
+    wrap(async (req, res) => {
+      const { password: pw } = z.object({ password: z.string().min(1).max(200) }).parse(req.body);
+      if (!loginLimiter.allow(`delete|${req.user!.id}`))
+        throw new StoreError("Too many attempts. Wait a minute.", 429);
+      const cid = req.membership!.companyId;
+      await store.deleteCompany(cid, req.user!.id, pw);
+      hub.disconnectCompany(cid);
+      res.json({ deleted: true, companies: await store.memberships(req.user!.id) });
     }),
   );
 
@@ -241,6 +271,10 @@ export function createApi(store: Store, hub: AgentHub) {
   /* ------------------------------------------------- reads via the agent */
 
   const relayError = (res: Response, err: unknown): void => {
+    if (err instanceof LicenceError) {
+      res.status(402).json({ error: err.message, licence: true });
+      return;
+    }
     if (err instanceof AgentOfflineError || err instanceof AgentTimeoutError) {
       res.status(503).json({ error: err.message, agentOffline: err instanceof AgentOfflineError });
       return;

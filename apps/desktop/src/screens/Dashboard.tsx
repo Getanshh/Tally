@@ -18,8 +18,16 @@ export function Dashboard({
         : Promise.resolve({ entries: [] }),
     [companyId, overview.agent.online],
   );
-  const expires = overview.licence ? new Date(overview.licence.expires_at) : null;
-  const daysLeft = expires ? Math.max(0, Math.ceil((expires.getTime() - Date.now()) / 86_400_000)) : null;
+  const lic = overview.licence;
+  const licenceNote = !lic
+    ? ""
+    : lic.state === "active"
+      ? `${lic.daysLeft} days left`
+      : lic.state === "grace"
+        ? "Expired: grace period"
+        : lic.state === "expired"
+          ? "Expired"
+          : "Suspended";
 
   return (
     <>
@@ -107,7 +115,12 @@ export function Dashboard({
           <span className="value" style={{ fontSize: 22, textTransform: "capitalize" }}>
             {overview.licence?.plan ?? "–"}
           </span>
-          <span className="note">{daysLeft !== null ? `${daysLeft} days left` : ""}</span>
+          <span
+            className="note"
+            style={{ color: lic && lic.state !== "active" ? "var(--danger)" : undefined }}
+          >
+            {licenceNote}
+          </span>
         </div>
       </section>
 

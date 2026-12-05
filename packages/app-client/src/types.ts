@@ -30,9 +30,19 @@ export interface AgentLive {
   connectedAt: string;
   lastSeenAt: string;
 }
+export type LicenceState = "active" | "grace" | "expired" | "suspended";
 export interface Overview {
   company: { id: string; name: string; created_at: string } | null;
-  licence: { plan: string; status: string; seats: number; expires_at: string } | null;
+  licence: {
+    plan: string;
+    status: string;
+    seats: number;
+    expires_at: string;
+    /** active → grace (a week after expiry, still works) → expired (requests stop); or suspended. */
+    state: LicenceState;
+    daysLeft: number;
+    graceDays: number;
+  } | null;
   members: number;
   today: { requests: number; failed: number; activeUsers: number };
   role: Role;

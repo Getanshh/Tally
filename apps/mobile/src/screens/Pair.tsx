@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Platform, ScrollView, Text } from "react-native";
+import { DeleteAccount } from "./DeleteAccount";
 import * as Device from "expo-device";
 import { pairWithAgent, type Overview } from "@tally-bridge/app-client";
 import { api, type Me } from "../App";
@@ -91,6 +92,7 @@ export function Pair({
         </>
       )}
       <Button title="Sign out" kind="secondary" onPress={signOut} />
+      <DeleteAccount onDeleted={signOut} />
     </ScrollView>
   );
 }

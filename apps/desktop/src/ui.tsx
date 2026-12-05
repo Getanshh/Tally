@@ -1,3 +1,4 @@
+import type { Overview } from "./api";
 import { useEffect, useState, type ReactNode } from "react";
 
 export function useAsync<T>(
@@ -83,3 +84,37 @@ export const Banner = ({ kind, children }: { kind: "warn" | "bad" | "info"; chil
     <span>{children}</span>
   </div>
 );
+
+/** Shown on every page when the licence needs attention. Requests stop once it has expired. */
+export function LicenceBanner({ licence }: { licence: Overview["licence"] }) {
+  if (!licence) return null;
+  const until = new Date(licence.expires_at).toLocaleDateString("en-IN", { dateStyle: "medium" });
+  if (licence.state === "suspended")
+    return (
+      <Banner kind="bad">
+        <b>Licence suspended.</b> Claude and the app can't reach Tally until TallyBridge support reactivates
+        it. Accounts and settings are kept.
+      </Banner>
+    );
+  if (licence.state === "expired")
+    return (
+      <Banner kind="bad">
+        <b>Licence expired on {until}.</b> Claude and the app can't reach Tally until it is renewed. Accounts
+        and settings are kept.
+      </Banner>
+    );
+  if (licence.state === "grace")
+    return (
+      <Banner kind="warn">
+        <b>Licence expired on {until}.</b> Everything keeps working for{" "}
+        {Math.max(0, licence.graceDays + licence.daysLeft)} more days. Renew to avoid an interruption.
+      </Banner>
+    );
+  if (licence.daysLeft <= 14)
+    return (
+      <Banner kind="info">
+        Your {licence.plan} licence ends on {until} ({licence.daysLeft} days).
+      </Banner>
+    );
+  return null;
+}

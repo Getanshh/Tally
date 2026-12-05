@@ -62,6 +62,12 @@ export const Icon = {
       <path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14.8c1.8.8 3 2.6 3.5 5.2" />
     </Svg>
   ),
+  person: () => (
+    <Svg>
+      <circle cx="12" cy="8" r="4" />
+      <path d="M4 21c1-4.2 4.2-6.5 8-6.5s7 2.3 8 6.5" />
+    </Svg>
+  ),
   chart: () => (
     <Svg>
       <path d="M4 20V10M10 20V4M16 20v-7M22 20H2" />

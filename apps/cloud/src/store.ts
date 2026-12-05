@@ -46,6 +46,31 @@ export const can = {
 };
 
 const normEmail = (e: string): string => e.trim().toLowerCase();
+
+/** Days after expiry during which TallyBridge keeps working, with a warning. */
+export const LICENCE_GRACE_DAYS = 7;
+export const PLANS = ["trial", "standard", "pro"] as const;
+export type Plan = (typeof PLANS)[number];
+export type LicenceState = "active" | "grace" | "expired" | "suspended";
+
+export interface LicenceRow {
+  plan: string;
+  status: string;
+  seats: number;
+  expires_at: string;
+}
+
+/** Where a licence stands now: active, in the grace period after expiry, expired, or suspended. */
+export function licenceState(
+  l: LicenceRow | null,
+  now = Date.now(),
+): { state: LicenceState; daysLeft: number } {
+  if (!l) return { state: "expired", daysLeft: 0 };
+  const daysLeft = Math.ceil((Date.parse(l.expires_at) - now) / 86_400_000);
+  if (l.status === "suspended") return { state: "suspended", daysLeft };
+  if (daysLeft > 0) return { state: "active", daysLeft };
+  return { state: daysLeft > -LICENCE_GRACE_DAYS ? "grace" : "expired", daysLeft };
+}
 const SESSION_DAYS = 30;
 
 export class Store {
@@ -178,7 +203,7 @@ export class Store {
       );
       return {
         company: company ?? null,
-        licence: licence ?? null,
+        licence: licence ? { ...licence, ...licenceState(licence), graceDays: LICENCE_GRACE_DAYS } : null,
         members: Number(counts?.members ?? 0),
         today: {
           requests: Number(counts?.tool_today ?? 0),
@@ -257,6 +282,13 @@ export class Store {
       if (m.role === "super_admin") throw new StoreError("The Super Admin can't be changed here.", 403);
       if (change.role)
         await q.query("UPDATE memberships SET role = $1 WHERE user_id = $2", [change.role, userId]);
+      if (change.status === "active") {
+        const [seats] = await q.query<{ seats: number; used: string }>(
+          "SELECT l.seats, (SELECT count(*) FROM memberships WHERE status='active') AS used FROM licences l",
+        );
+        if (seats && Number(seats.used) >= seats.seats)
+          throw new StoreError(`Your licence allows ${seats.seats} users.`, 403);
+      }
       if (change.status)
         await q.query("UPDATE memberships SET status = $1 WHERE user_id = $2", [change.status, userId]);
     });
@@ -398,6 +430,195 @@ export class Store {
       ),
     );
     return rows.map((r) => r.token);
+  }
+
+  /* --------------------------------------------------------------- licences */
+
+  /**
+   * Why requests to this company's agent must be refused, or null when they may go ahead. Checked
+   * by the relay for every request (Claude tools, app reads, the sealed channel).
+   */
+  async licenceBlock(companyId: string): Promise<string | null> {
+    const [l] = await this.db.company(companyId, (q) =>
+      q.query<LicenceRow>("SELECT plan, status, seats, expires_at FROM licences"),
+    );
+    const { state } = licenceState(l ?? null);
+    if (state === "suspended")
+      return "This company's TallyBridge licence is suspended. The Super Admin can contact TallyBridge support.";
+    if (state === "expired")
+      return `This company's TallyBridge licence expired on ${l ? new Date(l.expires_at).toISOString().slice(0, 10) : "—"}. Renew it to use Tally through TallyBridge again; accounts and settings are kept.`;
+    return null;
+  }
+
+  /* ------------------------------------------------- operator (TallyBridge) */
+
+  /**
+   * Every company with its licence, seats in use and agents, for TallyBridge's own operators. A
+   * deliberate cross-company read (system scope); it holds no Tally data, only account facts.
+   */
+  async operatorCompanies() {
+    const rows = await this.db.system<{
+      id: string;
+      name: string;
+      status: string;
+      created_at: string;
+      plan: string | null;
+      lstatus: string | null;
+      seats: number | null;
+      expires_at: string | null;
+      members: string;
+      owner_email: string | null;
+      agents: string;
+      agent_version: string | null;
+      agent_seen: string | null;
+    }>(
+      `SELECT c.id, c.name, c.status, c.created_at, l.plan, l.status AS lstatus, l.seats, l.expires_at,
+              (SELECT count(*) FROM memberships m WHERE m.company_id = c.id AND m.status = 'active') AS members,
+              (SELECT u.email FROM memberships m JOIN users u ON u.id = m.user_id
+                 WHERE m.company_id = c.id AND m.role = 'super_admin' AND m.status = 'active' LIMIT 1) AS owner_email,
+              (SELECT count(*) FROM agents a WHERE a.company_id = c.id AND NOT a.revoked) AS agents,
+              (SELECT a.version FROM agents a WHERE a.company_id = c.id AND NOT a.revoked ORDER BY a.last_seen_at DESC NULLS LAST LIMIT 1) AS agent_version,
+              (SELECT max(a.last_seen_at) FROM agents a WHERE a.company_id = c.id AND NOT a.revoked) AS agent_seen
+       FROM companies c LEFT JOIN licences l ON l.company_id = c.id
+       WHERE c.status <> 'deleted' ORDER BY c.created_at DESC`,
+    );
+    return rows.map((r) => {
+      const licence = r.plan
+        ? {
+            plan: r.plan,
+            status: r.lstatus!,
+            seats: r.seats!,
+            expires_at: new Date(r.expires_at!).toISOString(),
+          }
+        : null;
+      return {
+        companyId: r.id,
+        name: r.name,
+        createdAt: new Date(r.created_at).toISOString(),
+        licence: licence ? { ...licence, ...licenceState(licence) } : null,
+        members: Number(r.members),
+        ownerEmail: r.owner_email,
+        agents: Number(r.agents),
+        agentVersion: r.agent_version,
+        agentLastSeen: r.agent_seen ? new Date(r.agent_seen).toISOString() : null,
+      };
+    });
+  }
+
+  /** Change a company's licence (operator). Seats can't go below the people already active. */
+  async setLicence(
+    companyId: string,
+    operator: string,
+    change: { plan?: Plan; seats?: number; expiresAt?: string; status?: "active" | "suspended" },
+  ): Promise<void> {
+    const [company] = await this.db.system<{ id: string }>(
+      "SELECT id FROM companies WHERE id = $1 AND status <> 'deleted'",
+      [companyId],
+    );
+    if (!company) throw new StoreError("No such company.", 404);
+    await this.db.company(companyId, async (q) => {
+      const [used] = await q.query<{ n: string }>(
+        "SELECT count(*) AS n FROM memberships WHERE status='active'",
+      );
+      if (change.seats !== undefined && change.seats < Number(used?.n ?? 0))
+        throw new StoreError(`${used?.n} people are active; deactivate some before lowering seats.`, 409);
+      const sets: string[] = [];
+      const params: unknown[] = [];
+      const add = (col: string, v: unknown) => {
+        params.push(v);
+        sets.push(`${col} = $${params.length}`);
+      };
+      if (change.plan) add("plan", change.plan);
+      if (change.seats !== undefined) add("seats", change.seats);
+      if (change.expiresAt) add("expires_at", change.expiresAt);
+      if (change.status) add("status", change.status);
+      if (!sets.length) return;
+      const rows = await q.query(`UPDATE licences SET ${sets.join(", ")} RETURNING company_id`, params);
+      if (!rows.length) throw new StoreError("This company has no licence row.", 404);
+    });
+    await this.audit(companyId, null, "licence.changed", { by: `operator:${operator}`, ...change });
+  }
+
+  /* --------------------------------------------------------------- deletion */
+
+  /**
+   * Delete a company (its Super Admin, with their password): agents revoked and disconnected by the
+   * caller, Claude connector tokens, push tokens, enrolment codes, memberships and the cloud audit
+   * log removed; the company row stays only as a "deleted" marker. Tally data was never here.
+   */
+  async deleteCompany(companyId: string, userId: string, password: string): Promise<string[]> {
+    await this.checkPassword(userId, password);
+    const m = await this.membership(userId, companyId);
+    if (!m || m.role !== "super_admin")
+      throw new StoreError("Only the company's Super Admin can delete it.", 403);
+    return this.eraseCompany(companyId);
+  }
+
+  private async eraseCompany(companyId: string): Promise<string[]> {
+    return this.db.systemTx(async (q) => {
+      const agents = await q.query<{ id: string }>(
+        "UPDATE agents SET revoked = true WHERE company_id = $1 RETURNING id",
+        [companyId],
+      );
+      await q.query("DELETE FROM oauth_tokens WHERE company_id = $1", [companyId]);
+      await q.query("DELETE FROM oauth_codes WHERE company_id = $1", [companyId]);
+      await q.query("DELETE FROM push_tokens WHERE company_id = $1", [companyId]);
+      await q.query("DELETE FROM enrolment_codes WHERE company_id = $1", [companyId]);
+      await q.query("DELETE FROM audit_events WHERE company_id = $1", [companyId]);
+      await q.query("DELETE FROM memberships WHERE company_id = $1", [companyId]);
+      await q.query("UPDATE licences SET status = 'deleted' WHERE company_id = $1", [companyId]);
+      await q.query("UPDATE companies SET status = 'deleted', name = 'Deleted company' WHERE id = $1", [
+        companyId,
+      ]);
+      return agents.map((a) => a.id);
+    });
+  }
+
+  /**
+   * Delete my account (store rule for apps; DPDP erasure). A Super Admin whose company still has
+   * other people must hand over or delete the company first; a company where they are alone is
+   * deleted with the account. Returns the agents of deleted companies, to disconnect.
+   */
+  async deleteAccount(userId: string, password: string): Promise<{ companies: string[]; agents: string[] }> {
+    await this.checkPassword(userId, password);
+    const owned = await this.db.system<{ company_id: string; others: string; name: string }>(
+      `SELECT m.company_id, c.name,
+              (SELECT count(*) FROM memberships o WHERE o.company_id = m.company_id AND o.user_id <> $1) AS others
+       FROM memberships m JOIN companies c ON c.id = m.company_id
+       WHERE m.user_id = $1 AND m.role = 'super_admin' AND m.status = 'active' AND c.status <> 'deleted'`,
+      [userId],
+    );
+    const busy = owned.filter((o) => Number(o.others) > 0);
+    if (busy.length)
+      throw new StoreError(
+        `You are the Super Admin of ${busy.map((b) => b.name).join(", ")}, which still has other people (active or disabled). Delete the company first.`,
+        409,
+      );
+    const agents: string[] = [];
+    for (const o of owned) agents.push(...(await this.eraseCompany(o.company_id)));
+    await this.db.systemTx(async (q) => {
+      await q.query("DELETE FROM sessions WHERE user_id = $1", [userId]);
+      await q.query("DELETE FROM oauth_tokens WHERE user_id = $1", [userId]);
+      await q.query("DELETE FROM oauth_codes WHERE user_id = $1", [userId]);
+      await q.query("DELETE FROM push_tokens WHERE user_id = $1", [userId]);
+      await q.query("DELETE FROM memberships WHERE user_id = $1", [userId]);
+      // The row stays (audit entries refer to it) but nothing identifies the person any more.
+      await q.query(
+        `UPDATE users SET email = 'deleted+' || id || '@invalid', name = 'Deleted user', password_hash = '',
+                          status = 'deleted' WHERE id = $1`,
+        [userId],
+      );
+    });
+    return { companies: owned.map((o) => o.company_id), agents };
+  }
+
+  private async checkPassword(userId: string, password: string): Promise<void> {
+    const [u] = await this.db.system<{ password_hash: string }>(
+      "SELECT password_hash FROM users WHERE id = $1 AND status = 'active'",
+      [userId],
+    );
+    if (!u || !(await verifyPassword(password, u.password_hash)))
+      throw new StoreError("That password isn't right.", 403);
   }
 
   /* ----------------------------------------------------------------- audit */

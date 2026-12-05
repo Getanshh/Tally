@@ -9,6 +9,7 @@ import { Banner, Button, colors, s } from "../ui";
 import { Approvals } from "./Approvals";
 import { History } from "./History";
 import { Pair } from "./Pair";
+import { DeleteAccount } from "./DeleteAccount";
 
 type Tab = "approvals" | "history" | "phone";
 
@@ -102,6 +103,18 @@ export function Home({ me, signOut }: { me: Me; signOut: () => void }) {
             The agent on the Tally computer isn't connected, so requests can't be shown.
           </Banner>
         )}
+        {(overview.licence?.state === "expired" || overview.licence?.state === "suspended") && (
+          <Banner kind="bad">
+            The TallyBridge licence is {overview.licence.state}. Claude and this app can't reach Tally until
+            it is {overview.licence.state === "expired" ? "renewed" : "reactivated"}.
+          </Banner>
+        )}
+        {overview.licence?.state === "grace" && (
+          <Banner kind="warn">
+            The TallyBridge licence has expired. Everything keeps working for{" "}
+            {Math.max(0, overview.licence.graceDays + overview.licence.daysLeft)} more days.
+          </Banner>
+        )}
       </View>
       <View style={{ flex: 1 }}>
         {tab === "approvals" && <Approvals ctx={ctx} filter={filter} setFilter={setFilter} />}
@@ -155,6 +168,7 @@ export function Home({ me, signOut }: { me: Me; signOut: () => void }) {
               }
             />
             <Button title="Sign out" kind="secondary" onPress={signOut} />
+            <DeleteAccount onDeleted={signOut} />
           </ScrollView>
         )}
       </View>

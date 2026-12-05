@@ -53,6 +53,28 @@ does: [`PRODUCT.md`](PRODUCT.md). Look and feel: [`DESIGN.md`](DESIGN.md). Safet
   connector tokens, device registrations and agent tokens are bound to one company; the relay routes
   only within that company. Cross-company tests are mandatory for every endpoint and tool.
 
+## Licences, operator portal, deleting (Phase 5 step 1)
+
+- Each company has one licence: plan (`trial`, `standard`, `pro`), seats, expiry, status. Its state
+  is **active**, then **grace** for 7 days after expiry (everything still works, banners warn), then
+  **expired**; or **suspended** by TallyBridge. The check sits in the cloud's relay
+  (`AgentHub.request`), so it covers the Claude connector, app reads and the sealed channel alike:
+  an expired or suspended company gets a plain reason (HTTP 402 / a tool error that says nothing was
+  sent to Tally). Accounts, settings and the agent's history are kept. Seats are checked when people
+  are added or re-enabled, and an operator can't lower seats below the people already active.
+- **Operator portal** (`/operator`, API under `/operator/api`): TallyBridge's own staff see each
+  company's licence, Super Admin email, members and agent version/last seen, and change plan,
+  seats, expiry or suspension. It is off unless `OPERATOR_TOKEN_SHA256` is set; the token is
+  compared in constant time and rate-limited; every change goes into that company's audit log with
+  the operator's name. It shows no Tally data, because the cloud has none (D26).
+- **Deleting** (app-store rule and DPDP): a Super Admin deletes the company with their password
+  (agents revoked and disconnected, connector tokens, phones, enrolment codes, members and audit
+  entries erased; the company row stays as "Deleted company" so ids are never reused). Anyone can
+  delete their own account in the desktop or mobile app; companies where they are the only person
+  go with it, and a company that still has other people (active or disabled) must be deleted first.
+  The user row is kept without name, email or password so old references stay valid. Tally itself
+  and the agent's history on the Tally computer are not touched.
+
 ## Identity, devices, Claude
 
 - **Accounts:** individual email login (password with Argon2id); authenticator required for Super
@@ -230,3 +252,7 @@ screen with Excel export in Verdana; VERIFY R20–R24). **Not done in Phase 4**:
 (delivery and receipt notes, stock journals). They need their own checks and fixed answers from the
 owner (godown transfers, batch handling, D4/D13), so they are left for after the first tests on real
 Tally rather than guessed now.
+
+Phase 5 progress: **step 1 done** (licence states with a 7-day grace period enforced in the relay,
+operator portal, seats, banners in the desktop and mobile apps, deleting a company or an account
+from the apps).

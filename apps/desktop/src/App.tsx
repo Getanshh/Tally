@@ -10,7 +10,7 @@ import {
   type User,
 } from "./api";
 import { Icon } from "./icons";
-import { useAsync } from "./ui";
+import { LicenceBanner, useAsync } from "./ui";
 import { Auth } from "./screens/Auth";
 import { Dashboard } from "./screens/Dashboard";
 import { Connect } from "./screens/Connect";
@@ -22,6 +22,7 @@ import { Permissions } from "./screens/Permissions";
 import { Approvals, NotifyButton, useApprovalWatch } from "./screens/Approvals";
 import { Import } from "./screens/Import";
 import { Reports } from "./screens/Reports";
+import { Account } from "./screens/Account";
 
 type Page =
   | "dashboard"
@@ -33,7 +34,8 @@ type Page =
   | "activity"
   | "users"
   | "permissions"
-  | "devices";
+  | "devices"
+  | "account";
 const pages: { id: Page; label: string; icon: () => JSX.Element; adminOnly?: boolean }[] = [
   { id: "dashboard", label: "Dashboard", icon: Icon.dashboard },
   { id: "connect", label: "Connect", icon: Icon.connect },
@@ -45,6 +47,7 @@ const pages: { id: Page; label: string; icon: () => JSX.Element; adminOnly?: boo
   { id: "users", label: "Users", icon: Icon.users, adminOnly: true },
   { id: "permissions", label: "Permissions", icon: Icon.lock },
   { id: "devices", label: "Devices", icon: Icon.devices },
+  { id: "account", label: "Account", icon: Icon.person },
 ];
 
 const pageFromHash = (): Page => {
@@ -170,8 +173,14 @@ export function App() {
             page={page}
             userId={me.user.id}
             userName={me.user.name}
+            userEmail={me.user.email}
             go={go}
             onWaiting={setWaiting}
+            onCompanies={(companies) => setMe({ ...me, companies })}
+            onAccountDeleted={() => {
+              session.set(null);
+              setMe(null);
+            }}
           />
         ) : (
           <p className="muted">You aren't part of a company yet.</p>
@@ -186,15 +195,21 @@ function CompanyPage({
   page,
   userId,
   userName,
+  userEmail,
   go,
   onWaiting,
+  onCompanies,
+  onAccountDeleted,
 }: {
   membership: Membership;
   page: Page;
   userId: string;
   userName: string;
+  userEmail: string;
   go: (p: string) => void;
   onWaiting: (n: number) => void;
+  onCompanies: (c: Membership[]) => void;
+  onAccountDeleted: () => void;
 }) {
   const cid = membership.companyId;
   const overview = useAsync(() => api<Overview>(`/companies/${cid}`), [cid, page]);
@@ -213,29 +228,47 @@ function CompanyPage({
   if (overview.error) return <p className="muted">{overview.error}</p>;
   if (!overview.data) return <p className="muted">Loading…</p>;
   const o = overview.data;
-  switch (page) {
-    case "connect":
-      return <Connect companyId={cid} overview={o} refresh={overview.reload} />;
-    case "check":
-      return <CheckTally companyId={cid} agentOnline={o.agent.online} />;
-    case "reports":
-      return <Reports companyId={cid} agentOnline={o.agent.online} />;
-    case "approvals":
-      return (
-        <Approvals companyId={cid} userId={userId} userName={userName} overview={o} onCount={onWaiting} />
-      );
-    case "import":
-      return <Import companyId={cid} userId={userId} overview={o} />;
-    case "activity":
-      return <Activity companyId={cid} userId={userId} userName={userName} overview={o} />;
-    case "users":
-      return <Users companyId={cid} role={o.role} meId={userId} />;
-    case "permissions":
-      return <Permissions companyId={cid} userId={userId} overview={o} />;
-    case "devices":
-      return <Devices companyId={cid} userId={userId} overview={o} />;
-    default:
-      return <Dashboard companyId={cid} overview={o} go={go} />;
+  return (
+    <>
+      <LicenceBanner licence={o.licence} />
+      {pageFor()}
+    </>
+  );
+  function pageFor() {
+    switch (page) {
+      case "connect":
+        return <Connect companyId={cid} overview={o} refresh={overview.reload} />;
+      case "check":
+        return <CheckTally companyId={cid} agentOnline={o.agent.online} />;
+      case "reports":
+        return <Reports companyId={cid} agentOnline={o.agent.online} />;
+      case "approvals":
+        return (
+          <Approvals companyId={cid} userId={userId} userName={userName} overview={o} onCount={onWaiting} />
+        );
+      case "import":
+        return <Import companyId={cid} userId={userId} overview={o} />;
+      case "activity":
+        return <Activity companyId={cid} userId={userId} userName={userName} overview={o} />;
+      case "users":
+        return <Users companyId={cid} role={o.role} meId={userId} />;
+      case "permissions":
+        return <Permissions companyId={cid} userId={userId} overview={o} />;
+      case "devices":
+        return <Devices companyId={cid} userId={userId} overview={o} />;
+      case "account":
+        return (
+          <Account
+            membership={membership}
+            userName={userName}
+            userEmail={userEmail}
+            onCompanies={onCompanies}
+            onAccountDeleted={onAccountDeleted}
+          />
+        );
+      default:
+        return <Dashboard companyId={cid} overview={o} go={go} />;
+    }
   }
 }
 

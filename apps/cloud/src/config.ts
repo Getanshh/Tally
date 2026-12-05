@@ -11,6 +11,8 @@ export interface CloudConfig {
   trialDays: number;
   /** Send push notifications through Expo (PUSH_ENABLED=true); EXPO_ACCESS_TOKEN if the project requires it. */
   push?: { enabled: boolean; expoAccessToken: string | null };
+  /** SHA-256 (hex) of the operator portal token; the portal is off when unset. */
+  operatorTokenSha256?: string | null;
 }
 
 export function configFromEnv(env: NodeJS.ProcessEnv = process.env): CloudConfig {
@@ -26,5 +28,8 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): CloudConfig
       .filter(Boolean),
     trialDays: Number(env.TRIAL_DAYS ?? 30),
     push: { enabled: env.PUSH_ENABLED === "true", expoAccessToken: env.EXPO_ACCESS_TOKEN?.trim() || null },
+    operatorTokenSha256: /^[0-9a-fA-F]{64}$/.test(env.OPERATOR_TOKEN_SHA256 ?? "")
+      ? env.OPERATOR_TOKEN_SHA256!.toLowerCase()
+      : null,
   };
 }

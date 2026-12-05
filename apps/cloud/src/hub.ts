@@ -46,6 +46,9 @@ export class AgentTimeoutError extends Error {
   }
 }
 
+/** The company's licence doesn't allow requests to its agent now (expired or suspended). */
+export class LicenceError extends Error {}
+
 interface Live {
   ws: WebSocket;
   info: AgentInfo;
@@ -180,13 +183,26 @@ export class AgentHub {
     return { online: agents.length > 0, agents };
   }
 
+  /** Disconnect every agent of a company (deleted company). */
+  disconnectCompany(companyId: string): void {
+    for (const l of this.live.get(companyId)?.values() ?? []) l.ws.close(CLOSE_UNAUTHORISED, "revoked");
+  }
+
   /** Disconnect an agent at once (after revoking it). */
   disconnect(companyId: string, agentId: string): void {
     this.live.get(companyId)?.get(agentId)?.ws.close(CLOSE_UNAUTHORISED, "revoked");
   }
 
   /** Send an operation to this company's agent and wait for its answer. */
-  request(companyId: string, operation: Operation, actor: Actor, timeoutMs = 45_000): Promise<AgentResponse> {
+  async request(
+    companyId: string,
+    operation: Operation,
+    actor: Actor,
+    timeoutMs = 45_000,
+  ): Promise<AgentResponse> {
+    // Every path to the agent passes here: the licence is checked once, for all of them.
+    const blocked = await this.store.licenceBlock(companyId);
+    if (blocked) throw new LicenceError(blocked);
     const target = [...(this.live.get(companyId)?.values() ?? [])][0];
     if (!target) return Promise.reject(new AgentOfflineError());
     const id = `req_${newToken(12)}`;
