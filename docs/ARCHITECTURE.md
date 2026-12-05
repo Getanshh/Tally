@@ -207,4 +207,8 @@ approvers above the threshold, nobody approves their own request, 72-hour expiry
 only over the sealed channel). **Step 2 done** (changes to what is already in Tally, always at least
 Approval: correct a voucher with a re-checked replacement, cancel, delete (Super Admin only), change
 a party's GST details; the record is re-read and refused if its `ALTERID` moved; the before image is
-kept in the history; every change is read back).
+kept in the history; every change is read back). **Step 3 done** (desktop Approval Centre, full history over the
+sealed channel with filters and CSV export, browser notifications). **Step 4 done** (mobile app in
+Expo sharing `@tally-bridge/app-client` with the desktop: sign in, pairing, Approval Centre, history;
+push notifications from the cloud with no Tally data, only to members of the agent's company). Not
+yet run on a real phone: see VERIFY M1–M5.
