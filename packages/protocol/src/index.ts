@@ -96,8 +96,11 @@ export type Authorisation = z.infer<typeof AuthorisationSchema>;
 
 /* -------------------------------------------------------------- write operation */
 
-/** Deliberately no "delete" (D18). */
-export const WRITE_ACTIONS = ["create", "alter", "cancel"] as const;
+/** "delete" exists only at level "approval" by the Super Admin (D22); the agent checks the role. */
+export const WRITE_ACTIONS = ["create", "alter", "cancel", "delete"] as const;
+/** Actions on existing records: always need approval and the record's current ALTERID. */
+export const SENSITIVE_ACTIONS = ["alter", "cancel", "delete"] as const;
+const isSensitive = (a: string): boolean => (SENSITIVE_ACTIONS as readonly string[]).includes(a);
 export const WRITE_TARGETS = ["voucher", "ledger", "stockItem"] as const;
 
 export const ExecuteParamsSchema = z
@@ -111,16 +114,24 @@ export const ExecuteParamsSchema = z
     proposalHash: z.string().regex(/^[0-9a-f]{64}$/),
     /** The proposal itself. Its detailed schema arrives with packages/core in Phase 2. */
     proposal: z.record(z.string(), z.unknown()),
-    /** For alter/cancel: Tally's ALTERID when the request was made; the agent refuses if it changed. */
+    /** For direct writes: the preview the user confirmed in Claude (from `prepare`). */
+    previewId: id.optional(),
+    /** For alter/cancel/delete: Tally's ALTERID when the request was made; refused if it changed. */
     expectedAlterId: z.string().regex(/^\d+$/).optional(),
     authorisation: AuthorisationSchema,
   })
   .superRefine((p, ctx) => {
-    if (p.action !== "create" && p.authorisation.level !== "approval") {
-      ctx.addIssue({ code: "custom", message: "alter and cancel always need level 'approval' (D18)" });
+    if (isSensitive(p.action) && p.authorisation.level !== "approval") {
+      ctx.addIssue({
+        code: "custom",
+        message: "alter, cancel and delete always need level 'approval' (D18, D22)",
+      });
     }
-    if (p.action !== "create" && p.expectedAlterId === undefined) {
-      ctx.addIssue({ code: "custom", message: "alter and cancel need expectedAlterId" });
+    if (isSensitive(p.action) && p.expectedAlterId === undefined) {
+      ctx.addIssue({ code: "custom", message: "alter, cancel and delete need expectedAlterId" });
+    }
+    if (p.authorisation.level === "direct" && p.previewId === undefined) {
+      ctx.addIssue({ code: "custom", message: "direct writes must quote the previewId the user confirmed" });
     }
     if (p.authorisation.level === "approval") {
       const people = p.authorisation.approvals.map((a) => a.userId);
@@ -135,11 +146,39 @@ export const ExecuteParamsSchema = z
   });
 export type ExecuteParams = z.infer<typeof ExecuteParamsSchema>;
 
+/** Validate a write and return the exact preview (voucher, numbers, required level). Nothing is posted. */
+export const PrepareParamsSchema = z.strictObject({
+  requestId: id,
+  requestedBy: userId,
+  action: z.enum(WRITE_ACTIONS),
+  target: z.enum(WRITE_TARGETS),
+  company: companyName,
+  proposal: z.record(z.string(), z.unknown()),
+});
+export type PrepareParams = z.infer<typeof PrepareParamsSchema>;
+
+/** Approval Centre decision on a pending request. Approving needs the approver's code. */
+export const DecideParamsSchema = z.discriminatedUnion("decision", [
+  z.strictObject({
+    decision: z.literal("approve"),
+    requestId: id,
+    requestHash: z.string().regex(/^[0-9a-f]{64}$/),
+    approver: CodeEntrySchema,
+  }),
+  z.strictObject({
+    decision: z.literal("reject"),
+    requestId: id,
+    rejectedBy: userId,
+    reason: z.string().min(3).max(500),
+  }),
+]);
+export type DecideParams = z.infer<typeof DecideParamsSchema>;
+
 /* ------------------------------------------------------------ signed policy */
 
 export const PolicyRuleSchema = z.strictObject({
   /** e.g. "create:purchaseOrder", "create:sales:CDS B2B SALES", "alter:voucher" */
-  operation: z.string().regex(/^(read|create|alter|cancel):[A-Za-z0-9 :()/_-]{1,80}$/),
+  operation: z.string().regex(/^(read|create|alter|cancel|delete):[A-Za-z0-9 :()/_-]{1,80}$/),
   level: z.enum(AUTH_LEVELS),
   /** For "direct": the largest amount (paise) that may run without a code. */
   directCapPaise: z.number().int().nonnegative().optional(),
@@ -159,10 +198,10 @@ export const PolicySchema = z
   })
   .superRefine((p, ctx) => {
     for (const r of p.rules) {
-      if (/^(alter|cancel):/.test(r.operation) && r.level !== "approval" && r.level !== "off") {
+      if (/^(alter|cancel|delete):/.test(r.operation) && r.level !== "approval" && r.level !== "off") {
         ctx.addIssue({
           code: "custom",
-          message: `${r.operation}: alter/cancel can only be 'approval' or 'off' (D18)`,
+          message: `${r.operation}: alter/cancel/delete can only be 'approval' or 'off' (D18, D22)`,
         });
       }
       if (r.level === "direct" && r.directCapPaise === undefined) {
@@ -185,11 +224,13 @@ export type ApplyPolicyParams = z.infer<typeof ApplyPolicyParamsSchema>;
 export const OperationSchema = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("health") }),
   z.strictObject({ op: z.literal("export"), params: ExportParamsSchema }),
+  z.strictObject({ op: z.literal("prepare"), params: PrepareParamsSchema }),
   z.strictObject({ op: z.literal("execute"), params: ExecuteParamsSchema }),
+  z.strictObject({ op: z.literal("decide"), params: DecideParamsSchema }),
   z.strictObject({ op: z.literal("applyPolicy"), params: ApplyPolicyParamsSchema }),
 ]);
 export type Operation = z.infer<typeof OperationSchema>;
-export const OPERATION_NAMES = ["health", "export", "execute", "applyPolicy"] as const;
+export const OPERATION_NAMES = ["health", "export", "prepare", "execute", "decide", "applyPolicy"] as const;
 
 /** cloud → agent */
 export const RequestSchema = z.strictObject({

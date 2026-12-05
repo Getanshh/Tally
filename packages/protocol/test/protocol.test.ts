@@ -34,7 +34,7 @@ describe("read operations", () => {
         },
       }),
     ).toBe(true);
-    expect(OPERATION_NAMES).toEqual(["health", "export", "execute", "applyPolicy"]);
+    expect(OPERATION_NAMES).toEqual(["health", "export", "prepare", "execute", "decide", "applyPolicy"]);
   });
 
   it.each([
@@ -82,7 +82,13 @@ describe("execute (writes)", () => {
   const exec = (params: object) => ok({ op: "execute", params: { ...base, ...params } });
 
   it("allows create at every level", () => {
-    expect(exec({ action: "create", authorisation: { level: "direct", policyVersion: 3 } })).toBe(true);
+    expect(
+      exec({
+        action: "create",
+        previewId: "prev_12345678",
+        authorisation: { level: "direct", policyVersion: 3 },
+      }),
+    ).toBe(true);
     expect(
       exec({
         action: "create",
@@ -107,13 +113,22 @@ describe("execute (writes)", () => {
     ).toBe(true);
   });
 
-  it("has no delete action at all (D18)", () => {
+  it("delete exists only with approval and the expected ALTERID (D22)", () => {
+    const approval = { level: "approval", policyVersion: 3, approvals: [code("user_admin1")] };
+    expect(exec({ action: "delete", expectedAlterId: "227451", authorisation: approval })).toBe(true);
+    expect(exec({ action: "delete", authorisation: approval })).toBe(false);
     expect(
       exec({
         action: "delete",
-        authorisation: { level: "approval", policyVersion: 3, approvals: [code("user_admin1")] },
+        expectedAlterId: "1",
+        previewId: "prev_12345678",
+        authorisation: { level: "direct", policyVersion: 3 },
       }),
     ).toBe(false);
+  });
+
+  it("direct writes must quote the confirmed preview", () => {
+    expect(exec({ action: "create", authorisation: { level: "direct", policyVersion: 3 } })).toBe(false);
   });
 
   it("alter and cancel need approval and the expected ALTERID (D18)", () => {
@@ -227,5 +242,89 @@ describe("agent → cloud messages", () => {
     expect(AgentToCloudSchema.safeParse(hello).success).toBe(true);
     expect(AgentToCloudSchema.safeParse({ ...hello, protocolVersion: 2 }).success).toBe(false);
     expect(AgentToCloudSchema.safeParse({ ...hello, businessId: undefined }).success).toBe(false);
+  });
+});
+
+describe("prepare and decide", () => {
+  it("prepare validates a write without authorisation", () => {
+    expect(
+      ok({
+        op: "prepare",
+        params: {
+          requestId: "req_abcdefgh",
+          requestedBy: "user_member1",
+          action: "create",
+          target: "voucher",
+          company: "X TEST",
+          proposal: {},
+        },
+      }),
+    ).toBe(true);
+    expect(
+      ok({
+        op: "prepare",
+        params: {
+          requestId: "req_abcdefgh",
+          requestedBy: "user_member1",
+          action: "drop",
+          target: "voucher",
+          company: "X TEST",
+          proposal: {},
+        },
+      }),
+    ).toBe(false);
+  });
+  it("approve needs the approver's code and the request hash; reject needs a reason", () => {
+    expect(
+      ok({
+        op: "decide",
+        params: {
+          decision: "approve",
+          requestId: "req_abcdefgh",
+          requestHash: "c".repeat(64),
+          approver: code("user_admin1"),
+        },
+      }),
+    ).toBe(true);
+    expect(
+      ok({
+        op: "decide",
+        params: { decision: "approve", requestId: "req_abcdefgh", requestHash: "c".repeat(64) },
+      }),
+    ).toBe(false);
+    expect(
+      ok({
+        op: "decide",
+        params: {
+          decision: "reject",
+          requestId: "req_abcdefgh",
+          rejectedBy: "user_admin1",
+          reason: "wrong party",
+        },
+      }),
+    ).toBe(true);
+    expect(
+      ok({
+        op: "decide",
+        params: { decision: "reject", requestId: "req_abcdefgh", rejectedBy: "user_admin1" },
+      }),
+    ).toBe(false);
+  });
+  it("delete can't be loosened in the policy (D22)", () => {
+    const policy = {
+      version: 5,
+      writeEnabled: true,
+      writeAllowedCompanies: ["X TEST"],
+      secondApprovalThresholdPaise: 1,
+      superAdmin: "user_admin1",
+      approvers: [],
+      rules: [{ operation: "delete:voucher", level: "direct", directCapPaise: 100 }],
+    };
+    expect(
+      ok({
+        op: "applyPolicy",
+        params: { policy, policyHash: "b".repeat(64), superAdminCode: code("user_admin1") },
+      }),
+    ).toBe(false);
   });
 });

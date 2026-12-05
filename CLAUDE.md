@@ -1,22 +1,24 @@
 # CLAUDE.md — TallyBridge
 
-**TallyBridge** is a multi-business product (D17): Claude (Web, Desktop, Mobile) is the interface,
-the TallyBridge cloud is the control centre and permission manager, and an **agent on each
-business's Tally computer** dials out to the cloud and executes in Tally Prime (D15). Baijay
-International Pvt Ltd (brand: Charliee) is the first customer.
-Read [`docs/PRODUCT.md`](docs/PRODUCT.md) (what it does) and [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
-(how) first; where they differ from the original brief [`docs/SPEC.md`](docs/SPEC.md), they win. Business decisions (price levels, godowns, batches, PO
+**TallyBridge** is a commercial, multi-company product (D17), installed locally at each company
+(D21) and sold through the Microsoft Store, Google Play and the App Store (D28). Claude (Web, Desktop,
+Mobile) is the interface. An **agent on each company's Tally computer** does all checking and
+execution in Tally Prime; **desktop and mobile apps** give the dashboard, history, users, permissions
+and Approval Centre; a **thin cloud** handles registration, sign-in, the Claude connector and message
+delivery, and stores no Tally data (D26). Baijay International Pvt Ltd (brand: Charliee) is the first
+customer. Read [`docs/PRODUCT.md`](docs/PRODUCT.md) (what), [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
+(how) and [`docs/DESIGN.md`](docs/DESIGN.md) (look and feel: Apple-style, minimalist, light, D29) first; where they differ from the original brief [`docs/SPEC.md`](docs/SPEC.md), they win. Business decisions (price levels, godowns, batches, PO
 linking, etc.): [`docs/DECISIONS.md`](docs/DECISIONS.md). Items still unconfirmed against real Tally: [`docs/VERIFY.md`](docs/VERIFY.md).
 
 ## Non-negotiable safety rules
 
 1. **Only the agent on the Tally computer ever writes to Tally, and only after it has checked the
-   authorisation itself.** The cloud (MCP server, web app, relay) never talks to Tally directly and
-   never sends raw XML: it can only ask the agent for operations on the agent's fixed allow-list.
-   Authorisation levels per operation are Off / Direct / Confirm / Approval (D16, D19). Confirm and
-   Approval codes are checked by the agent against secrets enrolled on the Tally computer and never
-   stored in the cloud. **Direct** runs only if the agent's own **signed policy** allows that user,
-   operation and amount; the policy changes only with a valid Super Admin code (`applyPolicy`).
+   authorisation itself.** The cloud, the MCP connector and the desktop/mobile apps never talk to
+   Tally and never send raw XML: they can only ask the agent for operations on its fixed allow-list.
+   All validation, pricing/GST and permission decisions are made **in the agent**. Levels per
+   operation: Off / Direct / Confirm / Approval. Codes are checked by the agent against secrets it
+   holds, never stored in the cloud. The policy lives in the agent and changes only with the Super
+   Admin's code. Direct writes need a `prepare` preview the user confirmed (same request hash).
    Enforced structurally:
    - `apps/cloud` (and the legacy `apps/mcp-server` path) must not import `@tally-bridge/poster` or
      `@tally-bridge/tally-client/transport` (ESLint `no-restricted-imports`, plus an architecture test).
@@ -29,13 +31,15 @@ linking, etc.): [`docs/DECISIONS.md`](docs/DECISIONS.md). Items still unconfirme
    from Tally masters/price lists. Claude's amounts are stored only for display and comparison.
 3. **No guessing masters.** Party ledgers, stock items, godowns, units and voucher types must match an
    existing Tally master exactly (GUID/name). No exact match → reject and return candidates.
-   Never auto-create masters. New parties, stock items and ledgers may only be **proposed** by Claude
-   and are created only after a human approves them (same authorisation flow as vouchers, D11/D16), with the
-   same validation, audit and read-back verification as vouchers.
-4. **No delete, ever** (D18). **Modify and cancel** of vouchers, and changes to ledgers or stock
-   items, exist only at authorisation level **Approval** or stricter, which can't be lowered. The agent
-   re-reads the record first, refuses if it changed since the request (`ALTERID`), and keeps the
-   before image in both audit logs.
+   Never create a master as a side effect of another entry. New party ledgers are created only through
+   an explicit create-party operation (default level Direct, D24), refused if a party with the same or a
+   very similar name, or the same GSTIN, exists (return those instead); same validation, audit and
+   read-back verification as vouchers.
+4. **Sensitive operations have fixed floors.** **Modify and cancel** of vouchers, and changes to
+   ledgers or stock items: level **Approval** (Admin or Super Admin code), can't be lowered.
+   **Delete: Super Admin only**, with approval and code (D22), can't be lowered. For all of them the
+   agent re-reads the record first, refuses if it changed since the request (`ALTERID`), and keeps the
+   full before image in the history.
 5. **Whitelists everywhere:** `ALLOWED_VOUCHER_TYPES`, `WRITE_ALLOWED_COMPANIES`, and the global kill
    switch `TALLY_WRITE_ENABLED=false` by default. **The agent enforces these itself** from its own
    local config; the cloud's copy is only for showing errors early.
@@ -46,19 +50,24 @@ linking, etc.): [`docs/DECISIONS.md`](docs/DECISIONS.md). Items still unconfirme
    recomputes every number from Tally before posting. read the voucher back and compare party, date, every line (item, qty,
    rate, amount), tax and total. Any mismatch → `FAILED_VERIFY`, loud UI alert, human handles it.
    Never auto-fix.
-8. **Invoices go in as Optional vouchers** unless config explicitly allows direct posting for that type.
-9. **Append-only audit logs in both places** (cloud and agent) of everything: tool calls, Claude's raw inputs, validation results,
-   approver, XML sent, Tally's raw response, verification result.
+8. **Invoices post as regular vouchers** by default (D25); posting as Optional is a per-voucher-type
+   setting.
+9. **Append-only, hash-linked history in the agent** (authoritative) of everything: tool calls,
+   Claude's inputs, validation results, approvers and code checks, XML sent, Tally's raw response,
+   verification result. The cloud keeps only an encrypted backup the company's devices can open.
 10. **Test company only** for development and integration testing. Never a live company
     (for the pilot: never `Baijay International Private Limited`).
     (`scripts/capture-fixtures.ts` refuses company names without "TEST" unless explicitly confirmed.)
-11. **Strict separation between businesses** (D17). Every record carries `business_id`, enforced by
+11. **Strict separation between companies** (D17). Every cloud record carries `company_id`, enforced by
     PostgreSQL row-level security as well as in code; sessions, connector tokens and agent tokens are
-    bound to one business; the relay routes only to that business's agent. Cross-tenant tests are
+    bound to one company; the relay routes only within that company. Cross-tenant tests are
     mandatory for every new endpoint and tool.
 12. **Authenticator codes and other secrets never go through Claude.** Tools that need authorisation
     return a TallyBridge link; the code is entered in the TallyBridge app. Tools never accept codes,
     passwords or tokens as parameters. Nobody approves their own request.
+13. **The cloud stores no Tally data** (D26). Desktop/mobile apps talk to the agent end-to-end
+    encrypted after pairing; Claude tool results pass through the connector readable but are never
+    stored.
 
 ## Working conventions
 
@@ -93,6 +102,6 @@ pnpm capture-fixtures --company "<TEST company>"   # run on the Tally server onl
 - `apps/mock-tally` — fixture-replaying fake Tally
 - `scripts/capture-fixtures.ts` — records real responses from the TEST company
 - `packages/protocol` — Zod schemas for agent ⇄ cloud messages and the agent's operation allow-list
-- Planned: `apps/agent` (Windows service), `apps/cloud` (accounts, tenants, MCP server, approvals,
-  relay, API), `apps/web` (dashboard and app), `packages/core`, `packages/db`, `packages/poster`.
-  See `docs/ARCHITECTURE.md`.
+- Planned: `apps/agent` (Tally computer), `apps/desktop` (Electron), `apps/mobile` (Expo),
+  `apps/cloud` (thin: registry, licences, accounts, devices, MCP connector, relay), `packages/core`,
+  `packages/poster`, `packages/crypto`, `packages/ui-tokens`, `packages/db`. See `docs/ARCHITECTURE.md`.
