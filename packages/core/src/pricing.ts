@@ -2,6 +2,8 @@
  * Rates and GST from Tally's own masters (safety rule 2): Claude never supplies them.
  *
  * Rate (D2): the party's price level → the item's standard selling rate → refused.
+ * Purchase orders: the item's standard cost on the date → refused (W18). Purchase invoices take
+ * the rate of their purchase order (D7), debit notes that of the purchase invoice.
  * GST (D5): company and party in the same state → CGST + SGST, otherwise IGST; the item's GST
  * rate is the one applicable on the voucher date.
  * VERIFY-ON-TALLY (W12): price list slabs ("from" inclusive, "less than" exclusive) and dates.
@@ -39,6 +41,8 @@ export interface StockItemMaster {
   batchWise: boolean;
   gst: readonly GstRateEntry[];
   standardPrices: readonly DatedRate[];
+  /** Standard purchase cost, dated (Tally: Stock Item → Standard Rates → Cost). */
+  standardCosts: readonly DatedRate[];
   priceLists: readonly PriceListEntry[];
 }
 
@@ -106,6 +110,23 @@ export function rateFor(
     message: `${item.name} has no selling rate in Tally on ${date}${
       priceLevel ? ` (not in price level ${priceLevel}, and no standard rate)` : " (no standard rate)"
     }. Set the rate in Tally first; TallyBridge doesn't take rates from Claude.`,
+  };
+}
+
+/** Purchase order rate: the item's standard cost on the date. Never Claude's rate (rule 2). */
+export function costFor(item: StockItemMaster, date: string): RateResult {
+  const c = asOf(item.standardCosts, date);
+  if (c && c.rateE4 > 0 && (!c.unit || !item.baseUnit || c.unit === item.baseUnit))
+    return {
+      ok: true,
+      rateE4: c.rateE4,
+      discountE2: 0,
+      source: `standard cost (from ${c.from})`,
+      fallback: false,
+    };
+  return {
+    ok: false,
+    message: `${item.name} has no standard cost in Tally on ${date}. Set it in Tally (Stock Item → Standard Rates → Cost) first; TallyBridge doesn't take purchase rates from Claude.`,
   };
 }
 

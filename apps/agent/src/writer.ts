@@ -1,6 +1,7 @@
 /**
- * Writes to Tally, Phase 2: ledger vouchers (receipt, payment, contra, journal), sales-side
- * vouchers with items (sales invoice, credit note, sales order) and new parties, at level Direct:
+ * Writes to Tally, Phase 2: ledger vouchers (receipt, payment, contra, journal), vouchers with
+ * items (sales invoice, credit note, sales order; purchase order, purchase invoice against a PO,
+ * debit note) and new parties, at level Direct:
  * prepare → the user confirms the preview in Claude → post.
  *
  * Everything is decided HERE, on the Tally computer (safety rule 1): masters are matched exactly
@@ -13,6 +14,7 @@ import {
   checkAccountingVoucher,
   checkItemVoucher,
   checkNewParty,
+  checkPurchaseVoucher,
   decideWrite,
   formatPercent,
   formatQuantity,
@@ -99,6 +101,9 @@ const CLASS_NAMES = {
   sales: "Sales invoice",
   creditNote: "Credit note (sales return)",
   salesOrder: "Sales order",
+  purchaseOrder: "Purchase order",
+  purchase: "Purchase invoice",
+  debitNote: "Debit note (purchase return)",
 } as const;
 
 const HEAD_LABEL = { central: "CGST", state: "SGST", integrated: "IGST" } as const;
@@ -132,7 +137,16 @@ function previewOf(n: Normalized, reference: string) {
       party: n.party,
       placeOfSupply: n.partyState,
       gst: n.interState ? `IGST (${n.partyState} ≠ ${n.companyState})` : `CGST + SGST (${n.companyState})`,
-      salesLedger: n.salesLedger,
+      [n.voucherClass === "sales" || n.voucherClass === "creditNote" || n.voucherClass === "salesOrder"
+        ? "salesLedger"
+        : "purchaseLedger"]: n.itemLedger,
+      ...(n.supplierInvoice
+        ? { supplierInvoice: `${n.supplierInvoice.number} of ${n.supplierInvoice.date}` }
+        : {}),
+      ...(n.order ? { againstPurchaseOrder: `${n.order.voucherNumber} of ${n.order.date}` } : {}),
+      ...(n.againstInvoice
+        ? { againstPurchaseInvoice: `${n.againstInvoice.voucherNumber} of ${n.againstInvoice.date}` }
+        : {}),
       items: n.items.map((l) => ({
         item: l.item,
         quantity: `${formatQuantity(l.qtyE4)} ${l.unit}`,
@@ -237,6 +251,17 @@ export class Writer {
           { fresh: false },
         );
         return checkItemVoucher(p, m, im, { ...opts, reference });
+      }
+      case "purchaseVoucher": {
+        const im = await this.tally.itemMasters(
+          company,
+          p.items.map((i) => i.item),
+          { fresh: false },
+        );
+        // The PO, its invoiced quantities and the original purchase are always read now.
+        const { links, warnings } = await this.tally.purchaseLinks(company, p, m, opts.today);
+        const r = checkPurchaseVoucher(p, m, im, links, { ...opts, reference });
+        return { ...r, warnings: [...warnings, ...r.warnings] };
       }
     }
   }

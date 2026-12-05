@@ -2,7 +2,13 @@
  * Safety rule 7: after every post, read it back and compare. Any difference is FAILED_VERIFY,
  * shown loudly; nothing is ever fixed automatically.
  */
-import type { AccountingVoucher, ItemVoucher, NewParty } from "@tally-bridge/core";
+import {
+  ITEM_SIGN,
+  voucherHeaderFor,
+  type AccountingVoucher,
+  type ItemVoucher,
+  type NewParty,
+} from "@tally-bridge/core";
 import {
   parseTallyQuantity,
   parseTallyRate,
@@ -77,8 +83,9 @@ function multiset(field: string, want: string[], got: string[], out: Mismatch[])
 }
 
 /**
- * Invoice read-back (rule 7): party, date, reference, every item line (item, quantity, rate,
- * amount, godown, sales ledger), every tax and round-off line, and the total.
+ * Invoice read-back (rule 7): party, date, reference (and, on a purchase invoice, the supplier's
+ * invoice date and our reference in the narration), every item line (item, quantity, rate,
+ * amount, godown, sales/purchase ledger, order), every tax and round-off line, and the total.
  */
 export function compareItemVoucher(
   expected: ItemVoucher,
@@ -89,10 +96,14 @@ export function compareItemVoucher(
   const check = (field: string, e: string | null, a: string | null) => {
     if (!same(e, a)) out.push({ field, expected: e ?? "(none)", actual: a ?? "(none)" });
   };
-  const s = expected.voucherClass === "creditNote" ? -1 : 1;
+  const s = ITEM_SIGN[expected.voucherClass];
+  const head = voucherHeaderFor(expected, reference);
   check("date", expected.date, actual.date);
   check("voucherType", expected.voucherType, actual.voucherType);
-  check("reference", reference, actual.reference);
+  check("reference", head.reference, actual.reference);
+  if (head.referenceDate) check("referenceDate", head.referenceDate, actual.referenceDate);
+  if (head.reference !== reference && !(actual.narration ?? "").includes(reference))
+    out.push({ field: "narration", expected: `contains ${reference}`, actual: actual.narration ?? "(none)" });
   check("party", expected.party, actual.party);
   if (actual.cancelled) out.push({ field: "cancelled", expected: "No", actual: "Yes" });
   if (actual.optional) out.push({ field: "optional", expected: "No", actual: "Yes" });
@@ -118,9 +129,12 @@ export function compareItemVoucher(
     return itemKey(l.item, qty, rate, l.amountPaise, l.godown);
   });
   multiset("item", want, got, out);
-  for (const l of actual.itemLines)
-    if (l.ledger !== null && l.ledger !== expected.salesLedger)
-      out.push({ field: "salesLedger", expected: expected.salesLedger, actual: l.ledger });
+  for (const l of actual.itemLines) {
+    if (l.ledger !== null && l.ledger !== expected.itemLedger)
+      out.push({ field: "itemLedger", expected: expected.itemLedger, actual: l.ledger });
+    if (expected.order && l.orderNo !== expected.order.voucherNumber)
+      out.push({ field: "order", expected: expected.order.voucherNumber, actual: l.orderNo ?? "(none)" });
+  }
 
   // Ledger lines: party, taxes, round-off. Tally may also list the sales ledger as a line.
   const key = (ledger: string, paise: number) => `${ledger} | ${paise}`;
@@ -129,17 +143,17 @@ export function compareItemVoucher(
     ...expected.taxes.map((t) => key(t.ledger, s * t.amountPaise)),
     ...(expected.roundOff ? [key(expected.roundOff.ledger, s * expected.roundOff.amountPaise)] : []),
   ];
-  const salesLines = actual.ledgerLines.filter((l) => l.ledger === expected.salesLedger);
-  if (salesLines.length) {
-    const sum = salesLines.reduce((t, l) => t + l.amountPaise, 0);
+  const itemLedgerLines = actual.ledgerLines.filter((l) => l.ledger === expected.itemLedger);
+  if (itemLedgerLines.length) {
+    const sum = itemLedgerLines.reduce((t, l) => t + l.amountPaise, 0);
     if (sum !== s * expected.taxablePaise)
-      out.push({ field: "salesLedger", expected: String(s * expected.taxablePaise), actual: String(sum) });
+      out.push({ field: "itemLedger", expected: String(s * expected.taxablePaise), actual: String(sum) });
   }
   multiset(
     "line",
     wantLedgers,
     actual.ledgerLines
-      .filter((l) => l.ledger !== expected.salesLedger)
+      .filter((l) => l.ledger !== expected.itemLedger)
       .map((l) => key(l.ledger, l.amountPaise)),
     out,
   );

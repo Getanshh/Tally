@@ -12,7 +12,7 @@ import type {
   AccountingVoucherClass,
   AgentPolicy,
   AuthLevel,
-  ItemVoucherClass,
+  InventoryVoucherClass,
   OperationKey,
   OperationRule,
   PolicyDraft,
@@ -143,7 +143,7 @@ export type WriteRequest = { company: string; userId?: string } & (
       voucherType: string;
       amountPaise: number;
     }
-  | { kind: "itemVoucher"; voucherClass: ItemVoucherClass; voucherType: string; amountPaise: number }
+  | { kind: "itemVoucher"; voucherClass: InventoryVoucherClass; voucherType: string; amountPaise: number }
   | { kind: "party" }
 );
 

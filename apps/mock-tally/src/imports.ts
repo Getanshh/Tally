@@ -47,6 +47,8 @@ interface StoredItemLine {
   billedQty: string;
   godown: string;
   ledger: string;
+  /** ORDERNO in the batch allocation (purchase invoice against a PO). */
+  orderNo: string;
 }
 
 interface StoredVoucher {
@@ -54,6 +56,8 @@ interface StoredVoucher {
   type: string;
   number: string;
   reference: string;
+  /** YYYYMMDD; purchase invoices carry the supplier's invoice date. */
+  referenceDate: string;
   narration: string;
   party: string;
   lines: StoredLine[];
@@ -179,6 +183,7 @@ export class ImportState {
         billedQty: t(e, "BILLEDQTY"),
         godown,
         ledger,
+        orderNo: batch ? t(batch, "ORDERNO") : "",
       });
     }
     if (lines.length + items.length < 2 || sum !== 0) return { error: "Voucher totals do not match!" };
@@ -195,6 +200,7 @@ export class ImportState {
       type,
       number: String(this.vouchers.filter((x) => x.type === type).length + 1),
       reference: t(v, "REFERENCE"),
+      referenceDate: t(v, "REFERENCEDATE"),
       narration: t(v, "NARRATION"),
       party: t(v, "PARTYLEDGERNAME"),
       lines,
@@ -251,7 +257,9 @@ export class ImportState {
           `<VOUCHER REMOTEID="${v.guid}" VCHTYPE="${escapeXml(v.type)}">` +
           `<DATE TYPE="Date">${v.date}</DATE><GUID>${v.guid}</GUID><ALTERID>${v.masterId}</ALTERID><MASTERID>${v.masterId}</MASTERID>` +
           `<VOUCHERTYPENAME>${escapeXml(v.type)}</VOUCHERTYPENAME><VOUCHERNUMBER>${v.number}</VOUCHERNUMBER>` +
-          `<REFERENCE>${escapeXml(v.reference)}</REFERENCE><NARRATION>${escapeXml(v.narration)}</NARRATION>` +
+          `<REFERENCE>${escapeXml(v.reference)}</REFERENCE>` +
+          (v.referenceDate ? `<REFERENCEDATE TYPE="Date">${v.referenceDate}</REFERENCEDATE>` : "") +
+          `<NARRATION>${escapeXml(v.narration)}</NARRATION>` +
           `<PARTYLEDGERNAME>${escapeXml(v.party)}</PARTYLEDGERNAME><ISOPTIONAL>No</ISOPTIONAL><ISCANCELLED>No</ISCANCELLED>` +
           v.lines
             .map(
@@ -269,6 +277,7 @@ export class ImportState {
                 `<RATE>${escapeXml(i.rate)}</RATE>${i.discount ? `<DISCOUNT>${i.discount}</DISCOUNT>` : ""}` +
                 `<AMOUNT>${i.amount}</AMOUNT><ACTUALQTY> ${escapeXml(i.actualQty)}</ACTUALQTY><BILLEDQTY> ${escapeXml(i.billedQty)}</BILLEDQTY>` +
                 `<BATCHALLOCATIONS.LIST><GODOWNNAME>${escapeXml(i.godown)}</GODOWNNAME><BATCHNAME>Primary Batch</BATCHNAME>` +
+                (i.orderNo ? `<ORDERNO>${escapeXml(i.orderNo)}</ORDERNO>` : "") +
                 `<AMOUNT>${i.amount}</AMOUNT></BATCHALLOCATIONS.LIST>` +
                 `<ACCOUNTINGALLOCATIONS.LIST><LEDGERNAME>${escapeXml(i.ledger)}</LEDGERNAME>` +
                 `<AMOUNT>${i.amount}</AMOUNT></ACCOUNTINGALLOCATIONS.LIST></ALLINVENTORYENTRIES.LIST>`,

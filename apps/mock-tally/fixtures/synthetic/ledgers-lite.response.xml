@@ -81,5 +81,17 @@
      <CLOSINGBALANCE TYPE="Amount">-12.40</CLOSINGBALANCE>
      <ISBILLWISEON TYPE="Logical">No</ISBILLWISEON>
     </LEDGER>
+    <LEDGER NAME="Sample Packaging Supplier" RESERVEDNAME="">
+     <GUID TYPE="String">syn-led-0013</GUID>
+     <PARENT TYPE="String">Sundry Creditors</PARENT>
+     <LEDSTATENAME TYPE="String">Maharashtra</LEDSTATENAME>
+     <CLOSINGBALANCE TYPE="Amount">0.00</CLOSINGBALANCE>
+     <ISBILLWISEON TYPE="Logical">Yes</ISBILLWISEON>
+    </LEDGER>
+    <LEDGER NAME="Purchase - Raw Material" RESERVEDNAME="">
+     <GUID TYPE="String">syn-led-0014</GUID>
+     <PARENT TYPE="String">Purchase Accounts</PARENT>
+     <CLOSINGBALANCE TYPE="Amount">-250000.00</CLOSINGBALANCE>
+    </LEDGER>
  </COLLECTION></DATA></BODY>
 </ENVELOPE>

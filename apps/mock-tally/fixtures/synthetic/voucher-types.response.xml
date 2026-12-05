@@ -49,6 +49,24 @@
      <NUMBERINGMETHOD TYPE="String">Automatic</NUMBERINGMETHOD>
      <ISACTIVE TYPE="Logical">Yes</ISACTIVE>
     </VOUCHERTYPE>
+    <VOUCHERTYPE NAME="Purchase" RESERVEDNAME="Purchase">
+     <GUID TYPE="String">syn-vt-0013</GUID>
+     <PARENT TYPE="String">Purchase</PARENT>
+     <NUMBERINGMETHOD TYPE="String">Automatic</NUMBERINGMETHOD>
+     <ISACTIVE TYPE="Logical">Yes</ISACTIVE>
+    </VOUCHERTYPE>
+    <VOUCHERTYPE NAME="Purchase Order" RESERVEDNAME="Purchase Order">
+     <GUID TYPE="String">syn-vt-0014</GUID>
+     <PARENT TYPE="String">Purchase Order</PARENT>
+     <NUMBERINGMETHOD TYPE="String">Automatic</NUMBERINGMETHOD>
+     <ISACTIVE TYPE="Logical">Yes</ISACTIVE>
+    </VOUCHERTYPE>
+    <VOUCHERTYPE NAME="Debit Note" RESERVEDNAME="Debit Note">
+     <GUID TYPE="String">syn-vt-0015</GUID>
+     <PARENT TYPE="String">Debit Note</PARENT>
+     <NUMBERINGMETHOD TYPE="String">Automatic</NUMBERINGMETHOD>
+     <ISACTIVE TYPE="Logical">Yes</ISACTIVE>
+    </VOUCHERTYPE>
     <VOUCHERTYPE NAME="Receipt - HDFC" RESERVEDNAME="">
      <GUID TYPE="String">syn-vt-0006</GUID>
      <PARENT TYPE="String">Receipt</PARENT>

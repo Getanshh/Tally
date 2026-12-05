@@ -15,23 +15,32 @@ import {
   parseVoucherIndex,
   parseVoucherTypes,
   parseVouchers,
+  parseScaledDecimal,
+  parseTallyQuantity,
+  parseTallyRate,
   requestCatalog,
   type GroupRecord,
   type LedgerRecord,
   type StockItemRecord,
   type TallyConnectionConfig,
+  type VoucherIndexRecord,
+  type VoucherItemLine,
   type VoucherRecord,
   type VoucherTypeRecord,
 } from "@tally-bridge/tally-client";
-import type { ReadQuery } from "@tally-bridge/protocol";
+import type { PurchaseVoucherProposal, ReadQuery, VoucherRef } from "@tally-bridge/protocol";
 import { TallyTransport, type FetchLike } from "@tally-bridge/tally-client/transport";
 import {
   Masters,
   balanceText,
+  formatQuantity,
+  formatRate,
   formatRupees,
   rankByName,
   type ItemMasters,
+  type LinkedVoucher,
   type MasterSnapshot,
+  type PurchaseLinks,
   type StockItemMaster,
 } from "@tally-bridge/core";
 
@@ -61,6 +70,50 @@ const norm = (s: string): string => s.toLowerCase().replace(/\s+/g, " ").trim();
 const rank = rankByName;
 
 const daysBetween = (a: string, b: string): number => (Date.parse(b) - Date.parse(a)) / 86_400_000;
+const addDays = (iso: string, days: number): string =>
+  new Date(Date.parse(iso) + days * 86_400_000).toISOString().slice(0, 10);
+/** How far after a PO (or a supplier's invoice) purchases are looked at. */
+const MAX_LINK_DAYS = 366;
+
+const qtyOf = (l: VoucherItemLine): number => {
+  try {
+    return Math.abs(parseTallyQuantity(l.quantity ?? "").e4);
+  } catch {
+    throw new QueryError(
+      `Couldn't read the quantity "${l.quantity ?? ""}" of ${l.item} from Tally.`,
+      "TALLY_ERROR",
+    );
+  }
+};
+
+/** A PO or purchase invoice from Tally, as the core check wants it. Unreadable numbers are an error, never 0. */
+function linkedVoucher(v: VoucherRecord, usedE4: Map<string, number>): LinkedVoucher {
+  return {
+    voucherNumber: v.voucherNumber,
+    date: v.date ?? "",
+    voucherType: v.voucherType,
+    party: v.party,
+    reference: v.reference,
+    cancelled: v.cancelled,
+    lines: v.itemLines.map((l) => {
+      try {
+        return {
+          item: l.item,
+          qtyE4: qtyOf(l),
+          rateE4: parseTallyRate(l.rate ?? "").e4,
+          discountE2: l.discount ? parseScaledDecimal(l.discount, 2) : 0,
+        };
+      } catch (err) {
+        if (err instanceof QueryError) throw err;
+        throw new QueryError(
+          `Couldn't read the rate "${l.rate ?? ""}" of ${l.item} on ${v.voucherType} ${v.voucherNumber} from Tally.`,
+          "TALLY_ERROR",
+        );
+      }
+    }),
+    usedE4,
+  };
+}
 
 export class TallyService {
   private readonly client: TallyReadClient;
@@ -229,6 +282,7 @@ export class TallyService {
             batchWise: d.batchWise,
             gst: d.gst,
             standardPrices: d.standardPrices,
+            standardCosts: d.standardCosts,
             priceLists: d.priceLists,
           });
     }
@@ -240,12 +294,103 @@ export class TallyService {
     };
   }
 
-  /** Vouchers on `date` whose Reference is exactly `reference` (duplicate check and read-back). */
+  /**
+   * Vouchers on `date` carrying our reference (duplicate check and read-back): in Reference, or,
+   * on a purchase invoice whose Reference is the supplier's number, in the narration (W20).
+   */
   async vouchersWithReference(company: string, date: string, reference: string): Promise<VoucherRecord[]> {
     const { root } = await this.client.export(
       requestCatalog.vouchers(company, date, date, { marker: reference, currentDate: this.cur(date) }),
     );
-    return parseVouchers(root).filter((v) => v.reference === reference && v.date === date);
+    return parseVouchers(root).filter(
+      (v) => v.date === date && (v.reference === reference || (v.narration ?? "").includes(`[${reference}]`)),
+    );
+  }
+
+  /**
+   * What a purchase-side entry is linked to, read from Tally for the core check (which has no I/O):
+   * - purchase invoice: the PO with the quantity already invoiced against it, and any purchase
+   *   from the same supplier with the same supplier invoice number;
+   * - debit note: the purchase invoice the goods go back against.
+   * VERIFY-ON-TALLY (W19): invoiced quantity = purchase lines whose ORDERNO is the PO's number.
+   */
+  async purchaseLinks(
+    company: string,
+    p: PurchaseVoucherProposal,
+    m: Masters,
+    today: string,
+  ): Promise<{ links: PurchaseLinks; warnings: string[] }> {
+    const warnings: string[] = [];
+    const links: PurchaseLinks = {};
+    const find = async (ref: VoucherRef, base: string) =>
+      (await this.vouchersOn(company, ref.date)).find(
+        (v) => v.voucherNumber === ref.voucherNumber && m.baseVoucherType(v.voucherType) === base,
+      ) ?? null;
+
+    if (p.voucherClass === "debitNote" && p.purchaseInvoice) {
+      const v = await find(p.purchaseInvoice, "Purchase");
+      links.original = v ? linkedVoucher(v, new Map()) : null;
+    }
+    if (p.voucherClass !== "purchase") return { links, warnings };
+
+    const po = p.purchaseOrder ? await find(p.purchaseOrder, "Purchase Order") : null;
+    if (p.purchaseOrder) links.order = null;
+    const starts = [
+      p.date,
+      ...(po?.date ? [po.date] : []),
+      ...(p.supplierInvoice ? [p.supplierInvoice.date] : []),
+    ];
+    const from = starts.reduce((a, b) => (a < b ? a : b));
+    let to = p.date > today ? p.date : today;
+    if (daysBetween(from, to) > MAX_LINK_DAYS) {
+      to = addDays(from, MAX_LINK_DAYS);
+      warnings.push(
+        `Only purchases up to ${to} were checked against the purchase order and the supplier's invoice number (TallyBridge looks at most ${MAX_LINK_DAYS} days).`,
+      );
+    }
+    const purchases = await this.purchasesOf(company, m, p.party, from, to);
+    if (p.supplierInvoice) {
+      const taken = purchases.find((v) => v.reference === p.supplierInvoice!.number);
+      if (taken) links.supplierInvoiceTaken = { voucherNumber: taken.voucherNumber, date: taken.date! };
+    }
+    if (po) links.order = linkedVoucher(po, await this.invoicedAgainst(company, m, po, purchases));
+    return { links, warnings };
+  }
+
+  /** Light list of a party's purchases (not cancelled) in a range. */
+  private async purchasesOf(company: string, m: Masters, party: string | null, from: string, to: string) {
+    const { root } = await this.client.export(
+      requestCatalog.voucherIndex(company, from, to, { currentDate: this.cur(from) }),
+    );
+    return parseVoucherIndex(root).filter(
+      (v) =>
+        (party === null || v.party === party) &&
+        !v.cancelled &&
+        v.date !== null &&
+        v.date >= from &&
+        v.date <= to &&
+        m.baseVoucherType(v.voucherType) === "Purchase",
+    );
+  }
+
+  /** Quantity per item already invoiced against a PO: lines of the supplier's purchases with its ORDERNO. */
+  private async invoicedAgainst(
+    company: string,
+    m: Masters,
+    po: VoucherRecord,
+    purchases: readonly VoucherIndexRecord[],
+  ): Promise<Map<string, number>> {
+    const used = new Map<string, number>();
+    const days = [
+      ...new Set(purchases.filter((v) => v.party === po.party && v.date! >= po.date!).map((v) => v.date!)),
+    ];
+    for (const day of days)
+      for (const v of await this.vouchersOn(company, day)) {
+        if (v.party !== po.party || v.cancelled || m.baseVoucherType(v.voucherType) !== "Purchase") continue;
+        for (const l of v.itemLines)
+          if (l.orderNo === po.voucherNumber) used.set(l.item, (used.get(l.item) ?? 0) + qtyOf(l));
+      }
+    return used;
   }
 
   /** Fresh read of one ledger by exact name (read-back of a new party). */
@@ -410,6 +555,105 @@ export class TallyService {
           company,
           godowns,
           summary: `${godowns.length} godown(s) in ${company}: ${godowns.join(", ")}.`,
+        };
+      }
+      case "purchaseOrders": {
+        if (q.to < q.from) throw new QueryError("The end date is before the start date.", "BAD_REQUEST");
+        if (daysBetween(q.from, q.to) > MAX_RANGE_DAYS)
+          throw new QueryError(`Ask for at most ${MAX_RANGE_DAYS} days at a time.`, "BAD_REQUEST");
+        const company = await this.company(q.company);
+        const m = await this.masters(company, { fresh: false });
+        const { root } = await this.client.export(
+          requestCatalog.voucherIndex(company, q.from, q.to, { currentDate: this.cur(q.from) }),
+        );
+        let rows = parseVoucherIndex(root).filter(
+          (v) =>
+            v.date !== null &&
+            v.date >= q.from &&
+            v.date <= q.to &&
+            m.baseVoucherType(v.voucherType) === "Purchase Order",
+        );
+        if (q.party) rows = rows.filter((v) => v.party !== null && norm(v.party).includes(norm(q.party!)));
+        rows.sort(
+          (a, b) =>
+            (b.date ?? "").localeCompare(a.date ?? "") || b.voucherNumber.localeCompare(a.voucherNumber),
+        );
+        const shown = rows.slice(0, q.limit);
+        return {
+          company,
+          from: q.from,
+          to: q.to,
+          total: rows.length,
+          purchaseOrders: shown.map((v) => ({
+            date: v.date,
+            type: v.voucherType,
+            number: v.voucherNumber,
+            party: v.party,
+            cancelled: v.cancelled,
+          })),
+          summary: `${rows.length} purchase order(s) from ${q.from} to ${q.to}${q.party ? ` for "${q.party}"` : ""}${
+            rows.length > shown.length ? `; showing the latest ${shown.length}` : ""
+          }. Ask for one to see what is still pending.`,
+        };
+      }
+      case "purchaseOrder": {
+        const company = await this.company(q.company);
+        const m = await this.masters(company, { fresh: false });
+        const po = (await this.vouchersOn(company, q.date)).find(
+          (v) => v.voucherNumber === q.voucherNumber && m.baseVoucherType(v.voucherType) === "Purchase Order",
+        );
+        if (!po)
+          return {
+            company,
+            found: false,
+            summary: `There is no purchase order number ${q.voucherNumber} dated ${q.date} in ${company}.`,
+          };
+        const todayIso = new Date().toLocaleDateString("en-CA");
+        let to = todayIso > q.date ? todayIso : q.date;
+        let note = "";
+        if (daysBetween(q.date, to) > MAX_LINK_DAYS) {
+          to = addDays(q.date, MAX_LINK_DAYS);
+          note = ` Only purchases up to ${to} were counted.`;
+        }
+        const linked = linkedVoucher(
+          po,
+          await this.invoicedAgainst(
+            company,
+            m,
+            po,
+            await this.purchasesOf(company, m, po.party, q.date, to),
+          ),
+        );
+        const byItem = new Map<string, { ordered: number; rateE4: number }>();
+        for (const l of linked.lines) {
+          const e = byItem.get(l.item);
+          byItem.set(l.item, { ordered: (e?.ordered ?? 0) + l.qtyE4, rateE4: l.rateE4 });
+        }
+        const lines = [...byItem].map(([item, e]) => {
+          const invoiced = linked.usedE4.get(item) ?? 0;
+          return {
+            item,
+            ordered: formatQuantity(e.ordered),
+            invoiced: formatQuantity(invoiced),
+            pending: formatQuantity(Math.max(e.ordered - invoiced, 0)),
+            rate: formatRate(e.rateE4),
+          };
+        });
+        const open = lines.filter((l) => l.pending !== "0");
+        return {
+          company,
+          found: true,
+          purchaseOrder: {
+            date: po.date,
+            type: po.voucherType,
+            number: po.voucherNumber,
+            party: po.party,
+            cancelled: po.cancelled,
+            lines,
+          },
+          summary: `Purchase order ${po.voucherNumber} of ${po.date} for ${po.party ?? "(no party)"}${
+            po.cancelled ? " (cancelled)" : ""
+          }: ${open.length ? `${open.length} of ${lines.length} item(s) still pending` : "fully invoiced"}.${note}`,
         };
       }
       case "entryStatus":

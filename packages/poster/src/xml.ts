@@ -3,7 +3,13 @@
  * own masters, never raw text from Claude; every value is XML-escaped.
  * VERIFY-ON-TALLY (W1, W2): exact import shapes accepted by TallyPrime 6.
  */
-import type { AccountingVoucher, ItemVoucher, NewParty } from "@tally-bridge/core";
+import {
+  ITEM_SIGN,
+  voucherHeaderFor,
+  type AccountingVoucher,
+  type ItemVoucher,
+  type NewParty,
+} from "@tally-bridge/core";
 import {
   BILL_TYPES,
   ENVELOPE,
@@ -109,14 +115,25 @@ export function partyImportXml(p: NewParty): string {
 }
 
 /**
- * Sales invoice, credit note or sales order with items, in Tally's invoice view.
- * Sales: party Dr (negative), items, tax and round-off Cr (positive). Credit note: the reverse.
- * VERIFY-ON-TALLY (W11): inventory, batch and accounting allocation shapes; sales orders.
+ * Voucher with items, in Tally's invoice view: sales invoice, credit note, sales order, purchase
+ * order, purchase invoice or debit note.
+ * Sales: party Dr (negative), items, tax and round-off Cr (positive). Purchase: the reverse.
+ * A purchase invoice carries the supplier's invoice number as Reference and links each line to
+ * its purchase order (ORDERNO in the batch allocation, plus INVOICEORDERLIST).
+ * VERIFY-ON-TALLY (W11, W19, W20): inventory, batch and accounting allocation shapes; orders;
+ * the order-link tags.
  */
 export function itemVoucherImportXml(v: ItemVoucher, reference: string): string {
   const date = toTallyDate(v.date);
-  // Sales and orders credit the items; a credit note (sales return) debits them.
-  const s = v.voucherClass === "creditNote" ? -1 : 1;
+  // Sales, sales orders and debit notes credit the items; credit notes, purchases and POs debit them.
+  const s = ITEM_SIGN[v.voucherClass];
+  const head = voucherHeaderFor(v, reference);
+  const order = v.order;
+  const orderLink = order
+    ? el(V.ORDERNO, order.voucherNumber) +
+      el(V.ORDERDUEDATE, toTallyDate(order.date)) +
+      el(V.TRACKINGNUMBER, V.NOT_APPLICABLE)
+    : "";
   const ledgerLine = (ledger: string, signed: number, isParty: boolean, bill = "") =>
     `<${V.INVOICE_LEDGER_ENTRY}>` +
     el(V.LEDGERNAME, ledger) +
@@ -150,12 +167,13 @@ export function itemVoucherImportXml(v: ItemVoucher, reference: string): string 
         `<${V.BATCH_ALLOCATION}>` +
         el(V.GODOWNNAME, l.godown) +
         el(V.BATCHNAME, V.PRIMARY_BATCH) +
+        orderLink +
         el(V.AMOUNT, amount) +
         el(V.ACTUALQTY, qty) +
         el(V.BILLEDQTY, qty) +
         `</${V.BATCH_ALLOCATION}>` +
         `<${V.ACCOUNTING_ALLOCATION}>` +
-        el(V.LEDGERNAME, v.salesLedger) +
+        el(V.LEDGERNAME, v.itemLedger) +
         el(V.ISDEEMEDPOSITIVE, deemed) +
         el(V.AMOUNT, amount) +
         `</${V.ACCOUNTING_ALLOCATION}>` +
@@ -168,8 +186,9 @@ export function itemVoucherImportXml(v: ItemVoucher, reference: string): string 
     el(V.DATE, date) +
     el(V.EFFECTIVEDATE, date) +
     el(V.VOUCHERTYPENAME, v.voucherType) +
-    el(V.REFERENCE, reference) +
-    (v.narration ? el(V.NARRATION, v.narration) : "") +
+    el(V.REFERENCE, head.reference) +
+    (head.referenceDate ? el(V.REFERENCEDATE, toTallyDate(head.referenceDate)) : "") +
+    (head.narration ? el(V.NARRATION, head.narration) : "") +
     el(V.PARTYLEDGERNAME, v.party) +
     el(V.PARTYNAME, v.party) +
     el(V.STATENAME, v.partyState) +
@@ -177,6 +196,12 @@ export function itemVoucherImportXml(v: ItemVoucher, reference: string): string 
     el(V.PERSISTEDVIEW, V.INVOICE_VIEW) +
     el(V.ISINVOICE, "Yes") +
     el(V.ISOPTIONAL, "No") +
+    (order
+      ? `<${V.INVOICE_ORDER_LIST}>` +
+        el(V.BASICORDERDATE, toTallyDate(order.date)) +
+        el(V.BASICPURCHASEORDERNO, order.voucherNumber) +
+        `</${V.INVOICE_ORDER_LIST}>`
+      : "") +
     ledgerLine(v.party, -s * v.totalPaise, true, bill) +
     items +
     v.taxes.map((t) => ledgerLine(t.ledger, s * t.amountPaise, false)).join("") +

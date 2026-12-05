@@ -24,6 +24,7 @@ const item: StockItemMaster = {
     { from: "2025-04-01", rateE4: 80_000, unit: "UNIT" },
     { from: "2026-04-01", rateE4: 85_000, unit: "UNIT" },
   ],
+  standardCosts: [{ from: "2026-04-01", rateE4: 60_000, unit: "UNIT" }],
   priceLists: [
     {
       priceLevel: "Dealer",

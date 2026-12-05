@@ -220,6 +220,8 @@ export interface StockItemDetailRecord {
   batchWise: boolean;
   gst: GstRateEntry[];
   standardPrices: DatedRate[];
+  /** Standard purchase cost (STANDARDCOSTLIST), dated: the rate of a purchase order. */
+  standardCosts: DatedRate[];
   priceLists: PriceListEntry[];
 }
 
@@ -253,12 +255,16 @@ export function parseStockItemDetails(root: XmlNode): StockItemDetailRecord[] {
             igstE2: igst,
           };
         });
-      const standardPrices: DatedRate[] = asArray(n["STANDARDPRICELIST.LIST"])
-        .filter(isNode)
-        .flatMap((e) => {
-          const r = tryOr(() => parseTallyRate(txt(e, "RATE")), null);
-          return r ? [{ from: isoOrNull(txt(e, "DATE")) ?? "1900-01-01", rateE4: r.e4, unit: r.unit }] : [];
-        });
+      const dated = (tag: string): DatedRate[] =>
+        asArray(n[tag])
+          .filter(isNode)
+          .flatMap((e) => {
+            const r = tryOr(() => parseTallyRate(txt(e, "RATE")), null);
+            return r ? [{ from: isoOrNull(txt(e, "DATE")) ?? "1900-01-01", rateE4: r.e4, unit: r.unit }] : [];
+          });
+      const standardPrices = dated("STANDARDPRICELIST.LIST");
+      // VERIFY-ON-TALLY (W18): standard cost list shape.
+      const standardCosts = dated("STANDARDCOSTLIST.LIST");
       const priceLists: PriceListEntry[] = asArray(n["FULLPRICELIST.LIST"])
         .filter(isNode)
         .map((pl) => ({
@@ -290,6 +296,7 @@ export function parseStockItemDetails(root: XmlNode): StockItemDetailRecord[] {
         batchWise: yes(n, "ISBATCHWISEON"),
         gst,
         standardPrices,
+        standardCosts,
         priceLists,
       };
     })
@@ -334,6 +341,8 @@ export interface VoucherIndexRecord {
   voucherType: string;
   voucherNumber: string;
   reference: string | null;
+  /** Purchase vouchers: the supplier's invoice date (REFERENCEDATE). */
+  referenceDate: string | null;
   party: string | null;
   narration: string | null;
   optional: boolean;
@@ -349,6 +358,7 @@ export function parseVoucherIndex(root: XmlNode): VoucherIndexRecord[] {
       voucherType: clean(txt(n, "VOUCHERTYPENAME")),
       voucherNumber: clean(txt(n, "VOUCHERNUMBER")),
       reference: clean(txt(n, "REFERENCE")) || null,
+      referenceDate: isoOrNull(txt(n, "REFERENCEDATE")),
       party: clean(txt(n, "PARTYLEDGERNAME")) || null,
       narration: clean(txt(n, "NARRATION")) || null,
       optional: yes(n, "ISOPTIONAL"),
@@ -376,6 +386,8 @@ export interface VoucherItemLine {
   /** Sales/purchase ledger of the line (its accounting allocation), if any. */
   ledger: string | null;
   discount: string | null;
+  /** Purchase/sales order this line is against (ORDERNO in the batch allocation), if any. */
+  orderNo: string | null;
 }
 
 export interface VoucherRecord extends VoucherIndexRecord {
@@ -414,6 +426,8 @@ export function parseVouchers(root: XmlNode): VoucherRecord[] {
             godown: clean(txt(e, "GODOWNNAME") || (batch ? txt(batch, "GODOWNNAME") : "")) || null,
             ledger: alloc ? clean(txt(alloc, "LEDGERNAME")) || null : null,
             discount: clean(txt(e, "DISCOUNT")) || null,
+            // VERIFY-ON-TALLY (W19): ORDERNO sits in the batch allocation of a line against an order.
+            orderNo: batch ? clean(txt(batch, "ORDERNO")) || null : null,
           };
         })
         .filter((l) => l.item !== "");

@@ -45,6 +45,10 @@
      <GUID TYPE="String">syn-grp-0011</GUID>
      <PARENT TYPE="String">&#4; Primary</PARENT>
     </GROUP>
+    <GROUP NAME="Purchase Accounts" RESERVEDNAME="Purchase Accounts">
+     <GUID TYPE="String">syn-grp-0013</GUID>
+     <PARENT TYPE="String">&#4; Primary</PARENT>
+    </GROUP>
     <GROUP NAME="Indirect Expenses" RESERVEDNAME="Indirect Expenses">
      <GUID TYPE="String">syn-grp-0012</GUID>
      <PARENT TYPE="String">&#4; Primary</PARENT>

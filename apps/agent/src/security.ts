@@ -9,7 +9,12 @@
  */
 import { randomBytes } from "node:crypto";
 import { newPairingCode } from "@tally-bridge/crypto";
-import { AgentPolicySchema, type AgentPolicy, type PolicyDraft } from "@tally-bridge/protocol";
+import {
+  AgentPolicySchema,
+  OPERATION_KEYS,
+  type AgentPolicy,
+  type PolicyDraft,
+} from "@tally-bridge/protocol";
 import { openSqlite, type SqliteDb } from "./history";
 import { hashBackupCode, matchTotp, newBackupCode, newTotpSecret, normalizeBackupCode } from "./totp";
 
@@ -119,7 +124,13 @@ export class SecurityStore {
   policy(): AgentPolicy | null {
     const r = this.db.prepare("SELECT json FROM policies ORDER BY version DESC LIMIT 1").get() as
       { json: string } | undefined;
-    return r ? AgentPolicySchema.parse(JSON.parse(r.json)) : null;
+    if (!r) return null;
+    // A policy saved by an older agent lacks operations added since (e.g. the purchase side in
+    // Phase 2 step 4): those start switched off until the Super Admin turns them on.
+    const raw = JSON.parse(r.json) as { operations?: Record<string, unknown> };
+    const operations: Record<string, unknown> = { ...(raw.operations ?? {}) };
+    for (const k of OPERATION_KEYS) operations[k] ??= { level: "off", directCapPaise: null };
+    return AgentPolicySchema.parse({ ...raw, operations });
   }
 
   /** Store the first policy (from the local settings) if there is none yet. */

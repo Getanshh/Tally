@@ -258,9 +258,52 @@ export const ItemVoucherProposalSchema = z.strictObject({
 });
 export type ItemVoucherProposal = z.infer<typeof ItemVoucherProposalSchema>;
 
+/** Voucher classes with items, Phase 2 step 4 (purchase side). */
+export const PURCHASE_VOUCHER_CLASSES = ["purchaseOrder", "purchase", "debitNote"] as const;
+export type PurchaseVoucherClass = (typeof PURCHASE_VOUCHER_CLASSES)[number];
+export type InventoryVoucherClass = ItemVoucherClass | PurchaseVoucherClass;
+
+/** A voucher already in Tally, by its number and date (as shown in Tally). */
+export const VoucherRefSchema = z.strictObject({
+  voucherNumber: z.string().trim().min(1).max(60),
+  date: isoDate,
+});
+export type VoucherRef = z.infer<typeof VoucherRefSchema>;
+
+export const PurchaseVoucherProposalSchema = z.strictObject({
+  kind: z.literal("purchaseVoucher"),
+  voucherClass: z.enum(PURCHASE_VOUCHER_CLASSES),
+  voucherType: z.string().trim().min(1).max(100),
+  date: isoDate,
+  /** Exact supplier ledger (Sundry Creditors). */
+  party: ledgerName,
+  /** Exact purchase ledger (under Purchase Accounts). */
+  purchaseLedger: ledgerName,
+  items: z.array(ItemLineInputSchema).min(1).max(100),
+  gstLedgers: z
+    .strictObject({
+      central: ledgerName.optional(),
+      state: ledgerName.optional(),
+      integrated: ledgerName.optional(),
+    })
+    .optional(),
+  roundOffLedger: ledgerName.optional(),
+  /** Purchase invoice: the purchase order it is against (required, D7). Rates come from the PO. */
+  purchaseOrder: VoucherRefSchema.optional(),
+  /** Purchase invoice: the supplier's own invoice number and date (required). */
+  supplierInvoice: z.strictObject({ number: z.string().trim().min(1).max(50), date: isoDate }).optional(),
+  /** Debit note: the purchase invoice the goods are returned against (required). Rates come from it. */
+  purchaseInvoice: VoucherRefSchema.optional(),
+  /** Bill-wise reference for the supplier; default: the supplier's invoice number. */
+  billRef: BillRefSchema.optional(),
+  narration: z.string().max(500).optional(),
+});
+export type PurchaseVoucherProposal = z.infer<typeof PurchaseVoucherProposalSchema>;
+
 export const ProposalSchema = z.discriminatedUnion("kind", [
   AccountingVoucherProposalSchema,
   ItemVoucherProposalSchema,
+  PurchaseVoucherProposalSchema,
   PartyProposalSchema,
 ]);
 export type Proposal = z.infer<typeof ProposalSchema>;
@@ -321,6 +364,9 @@ export const OPERATION_KEYS = [
   "create:sales",
   "create:creditNote",
   "create:salesOrder",
+  "create:purchaseOrder",
+  "create:purchase",
+  "create:debitNote",
   "create:party",
 ] as const;
 export type OperationKey = (typeof OPERATION_KEYS)[number];
@@ -514,6 +560,22 @@ export const ReadQuerySchema = z.discriminatedUnion("query", [
   z.strictObject({ query: z.literal("voucherTypes"), company: companyName.optional() }),
   z.strictObject({ query: z.literal("godowns"), company: companyName.optional() }),
   z.strictObject({ query: z.literal("entryStatus"), previewId: id }),
+  /** Purchase orders in a range (light list), optionally for one supplier. */
+  z.strictObject({
+    query: z.literal("purchaseOrders"),
+    company: companyName.optional(),
+    from: isoDate,
+    to: isoDate,
+    party: z.string().max(200).optional(),
+    limit: z.number().int().min(1).max(200).default(50),
+  }),
+  /** One purchase order with what is still pending on each line. */
+  z.strictObject({
+    query: z.literal("purchaseOrder"),
+    company: companyName.optional(),
+    voucherNumber: z.string().trim().min(1).max(60),
+    date: isoDate,
+  }),
   z.strictObject({
     query: z.literal("getVoucher"),
     company: companyName.optional(),

@@ -13,6 +13,9 @@ const OP_LABELS: Record<OperationKey, string> = {
   "create:sales": "Sales invoices",
   "create:creditNote": "Credit notes",
   "create:salesOrder": "Sales orders",
+  "create:purchaseOrder": "Purchase orders",
+  "create:purchase": "Purchase invoices (against a PO)",
+  "create:debitNote": "Debit notes",
   "create:party": "New parties",
 };
 

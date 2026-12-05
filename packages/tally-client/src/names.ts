@@ -216,6 +216,19 @@ export const VOUCHER_TAGS = {
   /** Batch name Tally uses for items that don't track batches. */
   PRIMARY_BATCH: "Primary Batch",
   ACCOUNTING_ALLOCATION: "ACCOUNTINGALLOCATIONS.LIST",
+  /* Purchase side. VERIFY-ON-TALLY (W19, W20). */
+  /** On purchase vouchers REFERENCE is the supplier's invoice number, REFERENCEDATE its date. */
+  REFERENCEDATE: "REFERENCEDATE",
+  /** In a line's batch allocation: the order it is against. */
+  ORDERNO: "ORDERNO",
+  ORDERDUEDATE: "ORDERDUEDATE",
+  TRACKINGNUMBER: "TRACKINGNUMBER",
+  /** Tracking number when there is no receipt note. */
+  NOT_APPLICABLE: "Not Applicable",
+  /** Voucher-level list of the orders an invoice is against. */
+  INVOICE_ORDER_LIST: "INVOICEORDERLIST.LIST",
+  BASICORDERDATE: "BASICORDERDATE",
+  BASICPURCHASEORDERNO: "BASICPURCHASEORDERNO",
 } as const;
 
 /**

@@ -32,7 +32,7 @@ const fx = (name: string) =>
 describe("parsers (shapes observed on real TallyPrime 6)", () => {
   it("ledgers: name from attribute, latest GSTIN, legacy PARTYGSTIN, empty balance = 0", () => {
     const l = parseLedgers(fx("ledgers-lite"));
-    expect(l).toHaveLength(12);
+    expect(l).toHaveLength(14);
     expect(l.find((x) => x.name === "SGST")).toMatchObject({ taxType: "GST", gstDutyHead: "State Tax" });
     expect(l[0]).toEqual({
       name: "Shree Ram Traders",
@@ -100,6 +100,7 @@ describe("parsers (shapes observed on real TallyPrime 6)", () => {
       godown: "FG LOOSE",
       ledger: "Domestic",
       discount: null,
+      orderNo: null,
     });
     expect(receipt).toMatchObject({
       voucherType: "Receipt",
