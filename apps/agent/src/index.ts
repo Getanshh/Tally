@@ -94,7 +94,7 @@ export async function startAgent(o: AgentOptions): Promise<RunningAgent> {
     devicePaired: () => connection.event("devicePaired"),
     deviceRevoked: () => connection.event("deviceRevoked"),
   });
-  channel.attach({ desk: writer, history });
+  channel.attach({ desk: writer, history, bulk: writer });
   const handler = new RequestHandler(tally, history, writer, channel);
   connection = new AgentConnection(
     {

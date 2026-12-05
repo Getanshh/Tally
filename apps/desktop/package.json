@@ -13,6 +13,7 @@
     "@tally-bridge/app-client": "workspace:*",
     "@tally-bridge/crypto": "workspace:*",
     "@tally-bridge/protocol": "workspace:*",
+    "exceljs": "4.4.0",
     "qrcode-generator": "2.0.4",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"

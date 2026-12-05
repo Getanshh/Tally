@@ -25,6 +25,8 @@ import {
   type SecureResponse,
 } from "@tally-bridge/protocol";
 import { policyChangeProblems, roleOf, type WritePolicy } from "@tally-bridge/core";
+import { TallyError } from "@tally-bridge/tally-client";
+import { randomBytes } from "node:crypto";
 import type { History } from "./history";
 import type { AgentKeys } from "./keys";
 import type { Writer, WriteOutcome } from "./writer";
@@ -58,11 +60,23 @@ const fromCheck = (c: Exclude<CodeCheck, { ok: true }>): CallResult =>
 
 /** What the Approval Centre needs from the Writer. */
 export type ApprovalDesk = Pick<Writer, "approvalsFor" | "canDecide" | "approve" | "reject">;
+export type BulkWriter = Pick<Writer, "prepare" | "post">;
 
 export interface ChannelServices {
   desk?: ApprovalDesk;
   history?: History;
+  /** Bulk import: the same prepare/post as single entries, one history entry per row. */
+  bulk?: BulkWriter;
 }
+
+const bulkRequestId = () => `req_bulk_${randomBytes(9).toString("base64url")}`;
+
+/** History status of one write, as the request handler records single entries. */
+const writeStatus = (w: WriteOutcome): "ok" | "refused" | "error" =>
+  w.ok ? "ok" : w.code === "NOT_ALLOWED" || w.code === "POLICY_DENIED" ? "refused" : "error";
+
+/** After these, Tally's state is uncertain or it is unreachable: the rest of the batch isn't sent. */
+const STOP_CODES = new Set(["TALLY_TIMEOUT", "OUTCOME_UNKNOWN", "TALLY_ERROR"]);
 
 const fromWrite = (w: WriteOutcome): CallResult =>
   w.ok
@@ -412,6 +426,103 @@ export class SecureChannel {
         const can = desk.canDecide(c.previewId, c.requestHash, me, false);
         if (!can.ok) return refuse(can.code, can.message);
         return fromWrite(desk.reject(c.previewId, me, c.reason));
+      }
+
+      case "bulk.prepare": {
+        const { bulk, history } = this.services;
+        if (!bulk || !history) return refuse("INTERNAL", "Bulk import isn't available on this agent.");
+        const results: Record<string, unknown>[] = [];
+        for (const e of c.entries) {
+          const started = Date.now();
+          let w: WriteOutcome;
+          try {
+            w = await bulk.prepare({
+              requestId: bulkRequestId(),
+              requestedBy: me,
+              ...(c.company ? { company: c.company } : {}),
+              proposal: e.proposal,
+            });
+          } catch (err) {
+            if (!(err instanceof TallyError)) throw err;
+            // Tally unreachable or refused a read: say so plainly and check nothing more.
+            results.push({ rows: e.rows, status: "notChecked", message: err.message });
+            for (const rest of c.entries.slice(results.length))
+              results.push({ rows: rest.rows, status: "notChecked", message: "Not checked (stopped)." });
+            break;
+          }
+          history.append({
+            userId: me,
+            via: "app",
+            source: `bulk:${c.fileName}`,
+            summary: `Bulk import ${c.fileName}, rows ${e.rows}`,
+            op: "bulk:prepare",
+            detail: { rows: e.rows, proposal: e.proposal, ...w.detail },
+            status: writeStatus(w),
+            durationMs: Date.now() - started,
+            error: w.ok ? null : w.message,
+          });
+          results.push(
+            w.ok ? { rows: e.rows, ...w.data } : { rows: e.rows, status: "error", message: w.message },
+          );
+        }
+        const count = (st: string) => results.filter((r) => r.status === st).length;
+        return {
+          ok: true,
+          data: { results },
+          detail: {
+            fileName: c.fileName,
+            entries: c.entries.length,
+            ready: count("ready"),
+            invalid: count("invalid"),
+            blocked: count("blocked"),
+          },
+        };
+      }
+
+      case "bulk.post": {
+        const { bulk, history } = this.services;
+        if (!bulk || !history) return refuse("INTERNAL", "Bulk import isn't available on this agent.");
+        const results: Record<string, unknown>[] = [];
+        let stopped: string | null = null;
+        // One at a time, in the order shown: Tally takes one import at a time anyway.
+        for (const e of c.entries) {
+          if (stopped) {
+            results.push({ previewId: e.previewId, status: "notSent", message: stopped });
+            continue;
+          }
+          const started = Date.now();
+          let w: WriteOutcome;
+          try {
+            w = await bulk.post({ requestId: bulkRequestId(), requestedBy: me, ...e });
+          } catch (err) {
+            if (!(err instanceof TallyError)) throw err;
+            w = { ok: false, code: "TALLY_ERROR", message: err.message, detail: { previewId: e.previewId } };
+          }
+          history.append({
+            userId: me,
+            via: "app",
+            source: "bulk",
+            summary: null,
+            op: "bulk:post",
+            detail: w.detail,
+            status: writeStatus(w),
+            durationMs: Date.now() - started,
+            error: w.ok ? null : w.message,
+          });
+          results.push(
+            w.ok
+              ? { previewId: e.previewId, ...w.data }
+              : { previewId: e.previewId, status: "error", code: w.code, message: w.message },
+          );
+          if (!w.ok && STOP_CODES.has(w.code))
+            stopped =
+              "Not sent: an earlier entry's outcome in Tally is uncertain. Check Tally, then try the rest again.";
+        }
+        return {
+          ok: true,
+          data: { results, stopped: stopped !== null },
+          detail: { entries: c.entries.length, stopped: stopped !== null },
+        };
       }
 
       case "history.list": {

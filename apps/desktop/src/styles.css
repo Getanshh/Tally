@@ -528,3 +528,16 @@ table.table tr:last-child td {
   font-weight: 600;
   text-align: center;
 }
+
+.link {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--accent);
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+}
+.link:hover {
+  text-decoration: underline;
+}

@@ -476,6 +476,28 @@ export type SecureParams = z.infer<typeof SecureParamsSchema>;
 
 const ownCode = { code: totp };
 
+/** Rows per bulk call (the app sends a file in batches; each batch fits the relay's body limit). */
+export const BULK_MAX_ROWS = 25;
+
+/**
+ * What a bulk import may create: new entries and parties only. Changes, cancellations and
+ * deletions are never done in bulk; they go one by one through Claude or the app with approval.
+ */
+export const BulkProposalSchema = z.discriminatedUnion("kind", [
+  AccountingVoucherProposalSchema,
+  ItemVoucherProposalSchema,
+  PurchaseVoucherProposalSchema,
+  PartyProposalSchema,
+]);
+export type BulkProposal = z.infer<typeof BulkProposalSchema>;
+
+export const BulkRowSchema = z.strictObject({
+  /** Row number(s) in the file, for messages ("rows 4–6"). */
+  rows: z.string().trim().min(1).max(40),
+  proposal: BulkProposalSchema,
+});
+export type BulkRow = z.infer<typeof BulkRowSchema>;
+
 /**
  * Calls an app may make inside the encrypted channel. Codes go only here, never through Claude
  * (rule 12); each is checked by the agent against secrets only it holds.
@@ -527,6 +549,27 @@ export const SecureCallSchema = z.discriminatedUnion("call", [
     previewId: id,
     requestHash: z.string().regex(/^[0-9a-f]{64}$/),
     reason: z.string().trim().min(3).max(500),
+  }),
+  /**
+   * Bulk import (Phase 4): the app turns a CSV/XLSX file into entries; the agent checks each one
+   * exactly as if it came alone and returns a preview per entry. Nothing is posted.
+   */
+  z.strictObject({
+    call: z.literal("bulk.prepare"),
+    company: companyName.optional(),
+    fileName: z.string().trim().min(1).max(200),
+    entries: z.array(BulkRowSchema).min(1).max(BULK_MAX_ROWS),
+  }),
+  /**
+   * Post the previews the user ticked in the app (their confirmation of exactly those hashes).
+   * Entries needing a code go to the Approval Centre instead, as one by one.
+   */
+  z.strictObject({
+    call: z.literal("bulk.post"),
+    entries: z
+      .array(z.strictObject({ previewId: id, previewHash: z.string().regex(/^[0-9a-f]{64}$/) }))
+      .min(1)
+      .max(BULK_MAX_ROWS),
   }),
   /** The agent's full history (inside the encryption): everyone their own; Admins and the Super Admin all. */
   z.strictObject({

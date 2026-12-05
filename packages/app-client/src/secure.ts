@@ -141,5 +141,9 @@ export const OP_NAMES: Record<string, string> = {
   "secure:devices.revoke": "Removed a device",
   "secure:approvals.decide": "Approved a request",
   "secure:approvals.reject": "Rejected or withdrew a request",
+  "secure:bulk.prepare": "Checked a file to import",
+  "secure:bulk.post": "Posted entries from a file",
+  "bulk:prepare": "Checked a row from a file",
+  "bulk:post": "Posted a row from a file",
 };
 export const opName = (op: string): string => OP_NAMES[op] ?? op;

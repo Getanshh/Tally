@@ -20,14 +20,24 @@ import { CheckTally } from "./screens/CheckTally";
 import { Devices } from "./screens/Devices";
 import { Permissions } from "./screens/Permissions";
 import { Approvals, NotifyButton, useApprovalWatch } from "./screens/Approvals";
+import { Import } from "./screens/Import";
 
 type Page =
-  "dashboard" | "connect" | "check" | "approvals" | "activity" | "users" | "permissions" | "devices";
+  | "dashboard"
+  | "connect"
+  | "check"
+  | "approvals"
+  | "import"
+  | "activity"
+  | "users"
+  | "permissions"
+  | "devices";
 const pages: { id: Page; label: string; icon: () => JSX.Element; adminOnly?: boolean }[] = [
   { id: "dashboard", label: "Dashboard", icon: Icon.dashboard },
   { id: "connect", label: "Connect", icon: Icon.connect },
   { id: "check", label: "Check Tally", icon: Icon.search },
   { id: "approvals", label: "Approvals", icon: Icon.approvals },
+  { id: "import", label: "Import", icon: Icon.upload },
   { id: "activity", label: "Activity", icon: Icon.activity },
   { id: "users", label: "Users", icon: Icon.users, adminOnly: true },
   { id: "permissions", label: "Permissions", icon: Icon.lock },
@@ -209,6 +219,8 @@ function CompanyPage({
       return (
         <Approvals companyId={cid} userId={userId} userName={userName} overview={o} onCount={onWaiting} />
       );
+    case "import":
+      return <Import companyId={cid} userId={userId} overview={o} />;
     case "activity":
       return <Activity companyId={cid} userId={userId} userName={userName} overview={o} />;
     case "users":
