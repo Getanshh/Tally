@@ -19,19 +19,19 @@ import { Users } from "./screens/Users";
 import { CheckTally } from "./screens/CheckTally";
 import { Devices } from "./screens/Devices";
 import { Permissions } from "./screens/Permissions";
+import { Approvals, NotifyButton, useApprovalWatch } from "./screens/Approvals";
 
-type Page = "dashboard" | "connect" | "check" | "activity" | "users" | "permissions" | "devices";
+type Page =
+  "dashboard" | "connect" | "check" | "approvals" | "activity" | "users" | "permissions" | "devices";
 const pages: { id: Page; label: string; icon: () => JSX.Element; adminOnly?: boolean }[] = [
   { id: "dashboard", label: "Dashboard", icon: Icon.dashboard },
   { id: "connect", label: "Connect", icon: Icon.connect },
   { id: "check", label: "Check Tally", icon: Icon.search },
+  { id: "approvals", label: "Approvals", icon: Icon.approvals },
   { id: "activity", label: "Activity", icon: Icon.activity },
   { id: "users", label: "Users", icon: Icon.users, adminOnly: true },
   { id: "permissions", label: "Permissions", icon: Icon.lock },
   { id: "devices", label: "Devices", icon: Icon.devices },
-];
-const later: { label: string; icon: () => JSX.Element; when: string }[] = [
-  { label: "Approvals", icon: Icon.approvals, when: "Phase 3" },
 ];
 
 const pageFromHash = (): Page => {
@@ -44,6 +44,7 @@ export function App() {
   const [booting, setBooting] = useState(true);
   const [companyId, setCompanyId] = useState<string | null>(null);
   const [page, setPage] = useState<Page>(pageFromHash);
+  const [waiting, setWaiting] = useState(0);
 
   useEffect(() => {
     const onHash = () => setPage(pageFromHash());
@@ -107,15 +108,16 @@ export function App() {
             >
               <p.icon />
               {p.label}
+              {p.id === "approvals" && waiting > 0 && (
+                <span className="badge" aria-label={`${waiting} waiting for you`}>
+                  {waiting}
+                </span>
+              )}
             </button>
           ))}
-        {later.map((l) => (
-          <button key={l.label} type="button" className="nav" disabled>
-            <l.icon />
-            {l.label}
-            <span className="soon">{l.when}</span>
-          </button>
-        ))}
+        <div style={{ padding: "8px 4px" }}>
+          <NotifyButton />
+        </div>
         <div className="sidebar-foot">
           {me.companies.length > 1 && (
             <select
@@ -154,7 +156,9 @@ export function App() {
             membership={membership}
             page={page}
             userId={me.user.id}
+            userName={me.user.name}
             go={go}
+            onWaiting={setWaiting}
           />
         ) : (
           <p className="muted">You aren't part of a company yet.</p>
@@ -168,15 +172,26 @@ function CompanyPage({
   membership,
   page,
   userId,
+  userName,
   go,
+  onWaiting,
 }: {
   membership: Membership;
   page: Page;
   userId: string;
+  userName: string;
   go: (p: string) => void;
+  onWaiting: (n: number) => void;
 }) {
   const cid = membership.companyId;
   const overview = useAsync(() => api<Overview>(`/companies/${cid}`), [cid, page]);
+  useApprovalWatch(
+    cid,
+    userId,
+    overview.data?.agent.agents[0]?.publicKey,
+    overview.data?.agent.online ?? false,
+    onWaiting,
+  );
   // Keep the agent status fresh.
   useEffect(() => {
     const t = setInterval(overview.reload, 10_000);
@@ -190,8 +205,12 @@ function CompanyPage({
       return <Connect companyId={cid} overview={o} refresh={overview.reload} />;
     case "check":
       return <CheckTally companyId={cid} agentOnline={o.agent.online} />;
+    case "approvals":
+      return (
+        <Approvals companyId={cid} userId={userId} userName={userName} overview={o} onCount={onWaiting} />
+      );
     case "activity":
-      return <Activity companyId={cid} role={o.role} agentOnline={o.agent.online} />;
+      return <Activity companyId={cid} userId={userId} userName={userName} overview={o} />;
     case "users":
       return <Users companyId={cid} role={o.role} meId={userId} />;
     case "permissions":
