@@ -7,11 +7,16 @@ import type { Request, Response } from "express";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { z } from "zod";
-import { ReadQuerySchema, type ReadQueryInput } from "@tally-bridge/protocol";
+import {
+  GST_REGISTRATION_TYPES,
+  ReadQuerySchema,
+  type Operation,
+  type ReadQueryInput,
+} from "@tally-bridge/protocol";
 import { AgentOfflineError, AgentTimeoutError, type AgentHub } from "./hub";
 import type { Store, Role } from "./store";
 import { can } from "./store";
-import { RateLimiter } from "./security";
+import { RateLimiter, newToken } from "./security";
 
 interface Caller {
   userId: string;
@@ -34,10 +39,14 @@ const summaryField = z
  */
 export const SERVER_INSTRUCTIONS = [
   "TallyBridge is the only approved way to read or change this company's Tally data.",
-  "In this version TallyBridge is read-only: it can search ledgers and stock items, show balances and list or open vouchers. It cannot create, change, cancel or delete anything yet.",
-  "If the user asks for an entry or a change, say that TallyBridge can't post entries yet. Never enter, change or delete anything in TallyPrime by any other means: no screen control, keyboard input, mouse clicks, scripts, XML or files. Those skip TallyBridge's validation, approvals, duplicate checks and history.",
+  "Reading: search ledgers and stock items, show balances, list or open vouchers.",
+  "Entries: TallyBridge can create receipts, payments, contras, journals and new party ledgers. Always in two steps: (1) prepare_voucher or prepare_party checks the entry against Tally and returns a preview; nothing is posted. (2) Show the user the preview exactly as returned (every line, amount, date and the voucher type) and ask them to confirm. Only after the user clearly says yes in their reply, call post_entry with that preview_id and preview_hash. Never call post_entry in the same turn as the prepare call, and never post a preview the user hasn't seen.",
+  "If a prepare call returns 'invalid', show the problems and the suggested exact names; ask the user which they mean. Never guess a party, ledger or voucher type. If it returns 'blocked', explain why; don't look for a way around it.",
+  "If post_entry says the outcome is unknown, tell the user and offer to call post_entry again with the same preview: TallyBridge checks Tally first and never posts twice. If it reports FAILED_VERIFY, tell the user plainly that a person must check that entry in Tally.",
+  "TallyBridge can't yet create sales or purchase invoices, orders, credit or debit notes, or modify, cancel or delete anything. Say so if asked.",
+  "Never enter, change or delete anything in TallyPrime by any other means: no screen control, keyboard input, mouse clicks, scripts, XML or files. Those skip TallyBridge's validation, approvals, duplicate checks and history.",
   "TallyBridge works only with the Tally company it is set up for. Don't suggest opening or switching to another company, such as the live books.",
-  "Amounts, rates and taxes come from Tally. Don't present your own calculations as Tally's figures.",
+  "Amounts in a preview are computed by TallyBridge from what was asked; rates and balances come from Tally. Don't present your own calculations as Tally's figures.",
 ].join("\n\n");
 
 const text = (t: string, isError = false) => ({
@@ -77,6 +86,53 @@ export function createMcpHandler(hub: AgentHub, store: Store) {
       return text(error, true);
     } finally {
       // Who called what and whether it worked: no Tally data in the cloud.
+      await store
+        .audit(caller.companyId, caller.userId, "tool.call", {
+          tool,
+          ok,
+          ms: Date.now() - started,
+          ...(error ? { error: error.slice(0, 200) } : {}),
+        })
+        .catch(() => undefined);
+    }
+  }
+
+  /** prepare / post / entry status: the agent decides; the cloud checks the role and forwards. */
+  async function runWrite(
+    caller: Caller,
+    tool: string,
+    makeOp: (requestId: string) => Operation,
+    summary: string | undefined,
+    timeoutMs: number,
+  ) {
+    if (!can.writeTally(caller.role))
+      return text("Your role (Viewer) can't ask for entries in Tally. Ask your Super Admin.", true);
+    const started = Date.now();
+    let ok = false;
+    let error: string | undefined;
+    try {
+      const res = await hub.request(
+        caller.companyId,
+        makeOp(`req_${newToken(12)}`),
+        { userId: caller.userId, via: "claude", source: tool, ...(summary ? { summary } : {}) },
+        timeoutMs,
+      );
+      if (!res.ok) {
+        error = `${res.error?.code ?? "ERROR"}: ${res.error?.message ?? "The agent couldn't complete this request."}`;
+        return text(error, true);
+      }
+      ok = true;
+      const data = (res.data ?? {}) as Record<string, unknown>;
+      return text(
+        `${JSON.stringify(data, null, 2)}\n\n${typeof data.summary === "string" ? data.summary : ""}`,
+      );
+    } catch (err) {
+      error =
+        err instanceof AgentOfflineError || err instanceof AgentTimeoutError
+          ? `${err.message} If this was post_entry, the entry may or may not be in Tally: check with entry_status before trying again.`
+          : `Unexpected error: ${String(err)}`;
+      return text(error, true);
+    } finally {
       await store
         .audit(caller.companyId, caller.userId, "tool.call", {
           tool,
@@ -231,6 +287,187 @@ export function createMcpHandler(hub: AgentHub, store: Store) {
           { query: "getVoucher", date: a.date, voucherType: a.voucher_type, voucherNumber: a.voucher_number },
           a.request_summary,
         ),
+    );
+
+    server.registerTool(
+      "list_voucher_types",
+      {
+        title: "Voucher types",
+        description:
+          "Exact names of this company's Tally voucher types and the predefined type each is based on (Receipt, Payment, Contra, Journal, Sales…). Use it to find the exact voucher_type for prepare_voucher.",
+        inputSchema: { request_summary: summaryField },
+        annotations: { readOnlyHint: true },
+      },
+      async (a) => runRead(caller, "list_voucher_types", { query: "voucherTypes" }, a.request_summary),
+    );
+
+    const amount = z
+      .union([z.string().min(1).max(20), z.number().positive()])
+      .describe('Rupees, e.g. 100000 or "1,00,000.50". Up to 2 decimals.');
+
+    server.registerTool(
+      "prepare_voucher",
+      {
+        title: "Prepare an entry (preview only)",
+        description:
+          "Check a receipt, payment, contra or journal against Tally and get a PREVIEW. Nothing is posted. Every ledger and the voucher type must be EXACT Tally names (use search_ledgers / list_voucher_types). Each line is a ledger with Dr or Cr and an amount; debits must equal credits. Receipt: Dr the bank/cash ledger, Cr the party. Payment: Dr the party or expense, Cr the bank/cash ledger. Contra: only cash and bank ledgers. Journal: no cash or bank ledgers. For a party line you may give a bill reference (against an invoice, a new reference, or advance); without one it goes On Account. Show the preview to the user and only call post_entry after they confirm.",
+        inputSchema: {
+          voucher_class: z.enum(["receipt", "payment", "contra", "journal"]),
+          voucher_type: z.string().min(1).max(100).describe("Exact Tally voucher type name, e.g. 'Receipt'."),
+          date: z
+            .string()
+            .regex(/^\d{4}-\d{2}-\d{2}$/)
+            .describe("YYYY-MM-DD"),
+          entries: z
+            .array(
+              z.object({
+                ledger: z.string().min(1).max(200),
+                side: z.enum(["Dr", "Cr"]),
+                amount,
+                bill_ref: z
+                  .object({
+                    type: z.enum(["onAccount", "against", "new", "advance"]),
+                    name: z.string().min(1).max(60).optional(),
+                  })
+                  .optional()
+                  .describe("Party lines only. 'against' an existing bill (name = bill/invoice number)."),
+              }),
+            )
+            .min(2)
+            .max(30),
+          narration: z.string().max(500).optional(),
+          request_summary: summaryField,
+        },
+        annotations: { readOnlyHint: true },
+      },
+      async (a) =>
+        runWrite(
+          caller,
+          "prepare_voucher",
+          (requestId) =>
+            ({
+              op: "prepare",
+              params: {
+                requestId,
+                requestedBy: caller.userId,
+                proposal: {
+                  kind: "accountingVoucher",
+                  voucherClass: a.voucher_class,
+                  voucherType: a.voucher_type,
+                  date: a.date,
+                  entries: a.entries.map((e) => ({
+                    ledger: e.ledger,
+                    side: e.side,
+                    amount: e.amount,
+                    ...(e.bill_ref
+                      ? {
+                          billRef:
+                            e.bill_ref.type === "onAccount"
+                              ? { type: "onAccount" }
+                              : { type: e.bill_ref.type, name: e.bill_ref.name ?? "" },
+                        }
+                      : {}),
+                  })),
+                  ...(a.narration ? { narration: a.narration } : {}),
+                },
+              },
+            }) as Operation,
+          a.request_summary,
+          90_000,
+        ),
+    );
+
+    server.registerTool(
+      "prepare_party",
+      {
+        title: "Prepare a new party (preview only)",
+        description:
+          "Check a NEW customer or supplier ledger against Tally and get a PREVIEW. Nothing is created yet. Refused if a party with the same or a very similar name, or the same GSTIN, already exists (those are returned instead: use them). The group must be an exact Tally group under Sundry Debtors or Sundry Creditors. Give the GSTIN if the party has one (the state is taken from it), otherwise the state. Show the preview and only call post_entry after the user confirms.",
+        inputSchema: {
+          name: z.string().min(2).max(100),
+          group: z.string().min(1).max(100).describe("Exact Tally group, e.g. 'Sundry Debtors'."),
+          gstin: z.string().max(15).optional(),
+          gst_registration_type: z.enum(GST_REGISTRATION_TYPES).optional(),
+          state: z.string().max(60).optional(),
+          address: z.array(z.string().min(1).max(100)).max(4).optional(),
+          pincode: z.string().max(6).optional(),
+          request_summary: summaryField,
+        },
+        annotations: { readOnlyHint: true },
+      },
+      async (a) =>
+        runWrite(
+          caller,
+          "prepare_party",
+          (requestId) =>
+            ({
+              op: "prepare",
+              params: {
+                requestId,
+                requestedBy: caller.userId,
+                proposal: {
+                  kind: "party",
+                  name: a.name,
+                  group: a.group,
+                  ...(a.gstin ? { gstin: a.gstin } : {}),
+                  ...(a.gst_registration_type ? { gstRegistrationType: a.gst_registration_type } : {}),
+                  ...(a.state ? { state: a.state } : {}),
+                  ...(a.address?.length ? { address: a.address } : {}),
+                  ...(a.pincode ? { pincode: a.pincode } : {}),
+                },
+              },
+            }) as Operation,
+          a.request_summary,
+          90_000,
+        ),
+    );
+
+    server.registerTool(
+      "post_entry",
+      {
+        title: "Post a confirmed entry to Tally",
+        description:
+          "Post an entry the USER HAS SEEN AND CONFIRMED, using the preview_id and preview_hash from prepare_voucher or prepare_party. TallyBridge re-checks it against Tally, posts it, reads it back and compares every line. Posting the same preview again never creates a duplicate. Never call this without the user's explicit yes to that exact preview.",
+        inputSchema: {
+          preview_id: z.string().min(8).max(64),
+          preview_hash: z.string().regex(/^[0-9a-f]{64}$/),
+          request_summary: summaryField,
+        },
+        annotations: {
+          readOnlyHint: false,
+          destructiveHint: false,
+          idempotentHint: true,
+          openWorldHint: false,
+        },
+      },
+      async (a) =>
+        runWrite(
+          caller,
+          "post_entry",
+          (requestId) => ({
+            op: "post",
+            params: {
+              requestId,
+              requestedBy: caller.userId,
+              previewId: a.preview_id,
+              previewHash: a.preview_hash,
+            },
+          }),
+          a.request_summary,
+          120_000,
+        ),
+    );
+
+    server.registerTool(
+      "entry_status",
+      {
+        title: "Entry status",
+        description:
+          "Whether an entry you prepared has been posted, e.g. after a timeout: previewed, posted, failed, failed_verify (a person must check it) or unknown.",
+        inputSchema: { preview_id: z.string().min(8).max(64) },
+        annotations: { readOnlyHint: true },
+      },
+      async (a) => runRead(caller, "entry_status", { query: "entryStatus", previewId: a.preview_id }),
     );
 
     return server;

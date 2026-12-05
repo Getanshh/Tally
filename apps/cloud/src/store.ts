@@ -41,6 +41,8 @@ export const can = {
   manageAgents: (r: Role) => r === "super_admin",
   seeAllActivity: (r: Role) => r === "super_admin" || r === "admin",
   readTally: (_r: Role) => true,
+  /** Ask for entries (the agent still decides whether they may be posted). Viewers can't. */
+  writeTally: (r: Role) => r !== "viewer",
 };
 
 const normEmail = (e: string): string => e.trim().toLowerCase();

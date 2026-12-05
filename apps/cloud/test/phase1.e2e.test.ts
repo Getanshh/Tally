@@ -336,15 +336,20 @@ describe("Claude connector: OAuth 2.1 + MCP", () => {
     expect(r.headers.get("www-authenticate")).toContain("resource_metadata");
   });
 
-  it("signs in, lists the read tools and answers through the agent", async () => {
+  it("signs in, lists the tools and answers through the agent", async () => {
     const { client } = await connect("ketan@example.com", "ketan pass 123");
     // Claude is told that Tally may only be changed through TallyBridge, never by screen control.
     expect(client.getInstructions()).toContain("Never enter, change or delete anything in TallyPrime");
     const tools = (await client.listTools()).tools.map((t) => t.name).sort();
     expect(tools).toEqual([
+      "entry_status",
       "get_ledger_balance",
       "get_voucher",
+      "list_voucher_types",
       "list_vouchers",
+      "post_entry",
+      "prepare_party",
+      "prepare_voucher",
       "search_ledgers",
       "search_stock_items",
       "tally_status",
