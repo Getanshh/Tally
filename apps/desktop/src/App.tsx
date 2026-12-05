@@ -21,11 +21,13 @@ import { Devices } from "./screens/Devices";
 import { Permissions } from "./screens/Permissions";
 import { Approvals, NotifyButton, useApprovalWatch } from "./screens/Approvals";
 import { Import } from "./screens/Import";
+import { Reports } from "./screens/Reports";
 
 type Page =
   | "dashboard"
   | "connect"
   | "check"
+  | "reports"
   | "approvals"
   | "import"
   | "activity"
@@ -36,6 +38,7 @@ const pages: { id: Page; label: string; icon: () => JSX.Element; adminOnly?: boo
   { id: "dashboard", label: "Dashboard", icon: Icon.dashboard },
   { id: "connect", label: "Connect", icon: Icon.connect },
   { id: "check", label: "Check Tally", icon: Icon.search },
+  { id: "reports", label: "Reports", icon: Icon.chart },
   { id: "approvals", label: "Approvals", icon: Icon.approvals },
   { id: "import", label: "Import", icon: Icon.upload },
   { id: "activity", label: "Activity", icon: Icon.activity },
@@ -215,6 +218,8 @@ function CompanyPage({
       return <Connect companyId={cid} overview={o} refresh={overview.reload} />;
     case "check":
       return <CheckTally companyId={cid} agentOnline={o.agent.online} />;
+    case "reports":
+      return <Reports companyId={cid} agentOnline={o.agent.online} />;
     case "approvals":
       return (
         <Approvals companyId={cid} userId={userId} userName={userName} overview={o} onCount={onWaiting} />

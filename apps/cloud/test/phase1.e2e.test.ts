@@ -344,6 +344,7 @@ describe("Claude connector: OAuth 2.1 + MCP", () => {
       "entry_status",
       "get_ledger_balance",
       "get_purchase_order",
+      "get_report",
       "get_voucher",
       "list_godowns",
       "list_purchase_orders",
@@ -383,6 +384,12 @@ describe("Claude connector: OAuth 2.1 + MCP", () => {
       arguments: { date: "2026-01-31", voucher_type: "Sales", voucher_number: "4970" },
     });
     expect(JSON.stringify(one.content)).toContain("₹160.00");
+
+    const tb = await client.callTool({
+      name: "get_report",
+      arguments: { report: "trialBalance", to: "2026-12-05" },
+    });
+    expect(JSON.stringify(tb.content)).toContain("₹50,59,112.40");
     await client.close();
 
     // The agent's history records who asked, via Claude, with Claude's summary.

@@ -621,6 +621,18 @@ export type SecureResponse = z.infer<typeof SecureResponseSchema>;
 
 const searchText = z.string().trim().min(1).max(100);
 
+export const REPORT_NAMES = [
+  "trialBalance",
+  "profitAndLoss",
+  "balanceSheet",
+  "stockSummary",
+  "outstanding",
+  "ledgerStatement",
+  "register",
+  "gstSummary",
+] as const;
+export type ReportName = (typeof REPORT_NAMES)[number];
+
 /**
  * Read-only questions the agent answers from Tally (Phase 1 tools). The agent parses and
  * summarises; the cloud only forwards. `company` defaults to the agent's configured company.
@@ -672,6 +684,26 @@ export const ReadQuerySchema = z.discriminatedUnion("query", [
     company: companyName.optional(),
     voucherNumber: z.string().trim().min(1).max(60),
     date: isoDate,
+  }),
+  /**
+   * Reports (Phase 4), worked out by the agent from what Tally computes. `to` is the "as of" date
+   * (default today); `from` starts a period (P&L, statements, registers, GST). Statements,
+   * registers and the GST summary take at most 92 days.
+   */
+  z.strictObject({
+    query: z.literal("report"),
+    company: companyName.optional(),
+    report: z.enum(REPORT_NAMES),
+    from: isoDate.optional(),
+    to: isoDate.optional(),
+    /** Outstanding bills: what customers owe us, or what we owe suppliers. */
+    side: z.enum(["receivable", "payable"]).optional(),
+    /** Ledger statement: the exact ledger. Outstanding: only this party. */
+    ledger: z.string().trim().min(1).max(200).optional(),
+    /** Register: sales (with credit notes) or purchase (with debit notes). */
+    register: z.enum(["sales", "purchase"]).optional(),
+    /** Ledger-wise detail under each group (trial balance, P&L, balance sheet). */
+    detailed: z.boolean().default(false),
   }),
   z.strictObject({
     query: z.literal("getVoucher"),

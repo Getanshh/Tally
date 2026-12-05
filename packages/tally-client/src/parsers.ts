@@ -463,3 +463,93 @@ export function parseVouchers(root: XmlNode): VoucherRecord[] {
       return { ...base, ledgerLines, itemLines, totalPaise };
     });
 }
+
+/* ---------------------------------------------------------------- reports */
+
+export interface LedgerBalanceRecord {
+  name: string;
+  group: string;
+  /** Signed paise as Tally writes them: negative = Debit, positive = Credit. */
+  openingPaise: number;
+  closingPaise: number;
+}
+
+/** Ledger balances as of a date (reports). VERIFY-ON-TALLY (R20). */
+export function parseLedgerBalances(root: XmlNode): LedgerBalanceRecord[] {
+  return findAll(root, RESPONSE_ELEMENTS.LEDGER)
+    .filter(isNode)
+    .map((n) => ({
+      name: nameOf(n),
+      group: clean(txt(n, "PARENT")),
+      openingPaise: amount(n, "OPENINGBALANCE"),
+      closingPaise: amount(n, "CLOSINGBALANCE"),
+    }))
+    .filter((l) => l.name !== "");
+}
+
+export interface StockBalanceRecord {
+  name: string;
+  group: string;
+  unit: string | null;
+  /** Quantity ×10⁴ (negative when Tally shows a negative stock); null when Tally gave none. */
+  closingQtyE4: number | null;
+  closingValuePaise: number;
+  openingQtyE4: number | null;
+  openingValuePaise: number;
+}
+
+const qtyOrNull = (n: XmlNode, tag: string): number | null => {
+  const t = txt(n, tag);
+  if (!t) return null;
+  try {
+    return parseTallyQuantity(t).e4;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * Stock items with closing quantity and value as of a date. Tally writes stock values with the
+ * same sign as a Debit balance (negative); we return them as positive paise. VERIFY-ON-TALLY (R21).
+ */
+export function parseStockBalances(root: XmlNode): StockBalanceRecord[] {
+  return findAll(root, RESPONSE_ELEMENTS.STOCK_ITEM)
+    .filter(isNode)
+    .map((n) => ({
+      name: nameOf(n),
+      group: clean(txt(n, "PARENT")),
+      unit: clean(txt(n, "BASEUNITS")) || null,
+      closingQtyE4: qtyOrNull(n, "CLOSINGBALANCE"),
+      closingValuePaise: Math.abs(amount(n, "CLOSINGVALUE")),
+      openingQtyE4: qtyOrNull(n, "OPENINGBALANCE"),
+      openingValuePaise: Math.abs(amount(n, "OPENINGVALUE")),
+    }))
+    .filter((i) => i.name !== "");
+}
+
+export interface BillRecord {
+  name: string;
+  party: string;
+  date: string | null;
+  /** Credit period in days, when Tally gave one ("30 Days" → 30). */
+  creditDays: number | null;
+  /** Signed paise: negative = Debit (receivable), positive = Credit (payable). */
+  pendingPaise: number;
+}
+
+/** Outstanding bills. VERIFY-ON-TALLY (R22). */
+export function parseBills(root: XmlNode): BillRecord[] {
+  return findAll(root, RESPONSE_ELEMENTS.BILL)
+    .filter(isNode)
+    .map((n) => {
+      const days = /(\d+)/.exec(txt(n, "BILLCREDITPERIOD"));
+      return {
+        name: nameOf(n),
+        party: clean(txt(n, "PARENT")),
+        date: isoOrNull(txt(n, "BILLDATE")),
+        creditDays: days ? Number(days[1]) : null,
+        pendingPaise: amount(n, "CLOSINGBALANCE"),
+      };
+    })
+    .filter((b) => b.name !== "" && b.party !== "" && b.pendingPaise !== 0);
+}

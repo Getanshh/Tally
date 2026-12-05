@@ -1,0 +1,6 @@
+{
+  "name": "day-book-reports",
+  "match": { "tallyRequest": "Export", "type": "Data", "id": "Day Book" },
+  "synthetic": true,
+  "notes": "Invented June 2026 vouchers for the report tests (statement, registers, GST summary); one cancelled voucher that must be left out."
+}

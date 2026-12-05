@@ -28,12 +28,15 @@ describe("fixture loading & matching", () => {
     const fixtures = loadFixtures([DEFAULT_FIXTURES_DIR]);
     expect(fixtures.map((f) => f.meta.name).sort()).toEqual([
       "banner",
+      "bills",
       "companies",
       "company-details",
       "day-book",
       "godowns",
       "groups",
+      "ledger-balances",
       "ledgers-lite",
+      "stock-balances",
       "stock-item-details",
       "stock-items-lite",
       "voucher-index",

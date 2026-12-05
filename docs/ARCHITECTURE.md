@@ -222,3 +222,11 @@ CSV or XLSX on the device and sends the rows only through the sealed channel (`b
 history entry per row; the user ticks the previews to post; levels still apply (Confirm/Approval rows go
 to the Approval Centre); a batch stops after an uncertain outcome; changes, cancellations and
 deletions are never accepted in bulk).
+
+**Step 3 done** (reports: trial balance, profit & loss, balance sheet, stock summary, outstanding
+bills with ageing, ledger statement, sales/purchase registers and a GST summary, worked out in
+`packages/core` from balances and vouchers Tally computes; `get_report` for Claude and a Reports
+screen with Excel export in Verdana; VERIFY R20–R24). **Not done in Phase 4**: more voucher types
+(delivery and receipt notes, stock journals). They need their own checks and fixed answers from the
+owner (godown transfers, batch handling, D4/D13), so they are left for after the first tests on real
+Tally rather than guessed now.

@@ -51,6 +51,10 @@ export const COLLECTIONS = {
   STOCK_ITEMS_LITE: "TBStockItemsLite",
   /** Full details (GST history, standard rates, price lists) of a few items picked by GUID. */
   STOCK_ITEM_DETAILS: "TBStockItemDetails",
+  /* Reports (Phase 4): balances as of a date, computed by Tally. VERIFY-ON-TALLY (R20–R23). */
+  LEDGER_BALANCES: "TBLedgerBalances",
+  STOCK_BALANCES: "TBStockBalances",
+  BILLS: "TBBills",
 } as const;
 
 /**
@@ -74,6 +78,8 @@ export const OBJECT_TYPES = {
   VOUCHER_TYPE: "VoucherType",
   CURRENCY: "Currency",
   VOUCHER: "Voucher",
+  /** Outstanding bill-wise references of party ledgers. VERIFY-ON-TALLY (R22). */
+  BILL: "Bill",
 } as const;
 
 /**
@@ -92,6 +98,7 @@ export const RESPONSE_ELEMENTS = {
   VOUCHER_TYPE: "VOUCHERTYPE",
   CURRENCY: "CURRENCY",
   VOUCHER: "VOUCHER",
+  BILL: "BILL",
 } as const;
 
 /** Built-in Tally report names used with TYPE=Data. VERIFY-ON-TALLY: exact report IDs. */

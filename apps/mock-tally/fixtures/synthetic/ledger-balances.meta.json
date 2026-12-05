@@ -1,0 +1,1 @@
+{ "name": "ledger-balances", "match": { "tallyRequest": "Export", "type": "Collection", "id": "TBLedgerBalances" }, "synthetic": true, "notes": "Invented balances that agree with each other (trial balance and balance sheet tie up). Debit balances negative. Served for any date: the mock doesn't move balances with SVTODATE." }

@@ -6,7 +6,10 @@ import {
   REPORTS,
   TallyError,
   TallyReadClient,
+  parseBills,
   parseCompanyDetails,
+  parseLedgerBalances,
+  parseStockBalances,
   parseGodowns,
   parseGroups,
   parseLedgers,
@@ -19,7 +22,10 @@ import {
   parseTallyQuantity,
   parseTallyRate,
   requestCatalog,
+  type BillRecord,
   type GroupRecord,
+  type LedgerBalanceRecord,
+  type StockBalanceRecord,
   type LedgerRecord,
   type StockItemRecord,
   type TallyConnectionConfig,
@@ -30,6 +36,7 @@ import {
 } from "@tally-bridge/tally-client";
 import type { PurchaseVoucherProposal, ReadQuery, VoucherRef } from "@tally-bridge/protocol";
 import { TallyTransport, type FetchLike } from "@tally-bridge/tally-client/transport";
+import { runReport } from "./reports";
 import {
   Masters,
   balanceText,
@@ -152,6 +159,66 @@ export class TallyService {
   /** Tally's "current date" for a range, honouring the Educational-mode limit. */
   private cur(fromIso: string): string | undefined {
     return this.opts.educational ? `${fromIso.slice(0, 8)}01` : undefined;
+  }
+
+  /* ---------------------------------------------------------------- reports */
+
+  /** The company's books start (ISO), from Tally. */
+  async booksFrom(company: string): Promise<string | null> {
+    const h = await this.client.health();
+    return h.companies.find((c) => c.name === company)?.booksFrom ?? null;
+  }
+
+  /** Every ledger's balance as of `asOf`, computed by Tally. */
+  async ledgerBalancesAt(company: string, from: string, asOf: string): Promise<LedgerBalanceRecord[]> {
+    const { root } = await this.client.export(
+      requestCatalog.ledgerBalances(company, from, asOf, { currentDate: this.cur(asOf) }),
+    );
+    return parseLedgerBalances(root);
+  }
+
+  /** Every stock item's quantity and value as of `asOf`, computed by Tally. */
+  async stockBalancesAt(company: string, from: string, asOf: string): Promise<StockBalanceRecord[]> {
+    const { root } = await this.client.export(
+      requestCatalog.stockBalances(company, from, asOf, { currentDate: this.cur(asOf) }),
+    );
+    return parseStockBalances(root);
+  }
+
+  /** Bills still open on `asOf`. */
+  async billsAt(company: string, from: string, asOf: string): Promise<BillRecord[]> {
+    const { root } = await this.client.export(
+      requestCatalog.bills(company, from, asOf, { currentDate: this.cur(asOf) }),
+    );
+    return parseBills(root);
+  }
+
+  /**
+   * Full vouchers between two dates (at most 92 days): the Day Book, a month at a time, on licensed
+   * Tally; the voucher collection in Educational mode (its Day Book only answers on a few days).
+   */
+  async vouchersBetween(company: string, from: string, to: string): Promise<VoucherRecord[]> {
+    if (to < from) throw new QueryError("The end date is before the start date.", "BAD_REQUEST");
+    if (daysBetween(from, to) > MAX_RANGE_DAYS)
+      throw new QueryError(`Ask for at most ${MAX_RANGE_DAYS} days at a time.`, "BAD_REQUEST");
+    const inRange = (v: VoucherRecord) => v.date !== null && v.date >= from && v.date <= to;
+    if (this.opts.educational) {
+      const { root } = await this.client.export(
+        requestCatalog.vouchers(company, from, to, { currentDate: this.cur(from) }),
+      );
+      return parseVouchers(root).filter(inRange);
+    }
+    const out: VoucherRecord[] = [];
+    for (let start = from; start <= to;) {
+      const monthEnd = new Date(Date.UTC(Number(start.slice(0, 4)), Number(start.slice(5, 7)), 0))
+        .toISOString()
+        .slice(0, 10);
+      const end = monthEnd < to ? monthEnd : to;
+      const { root } = await this.client.export(requestCatalog.report(company, REPORTS.DAY_BOOK, start, end));
+      out.push(...parseVouchers(root).filter((v) => v.date !== null && v.date >= start && v.date <= end));
+      start = new Date(Date.parse(end) + 86_400_000).toISOString().slice(0, 10);
+    }
+    return out.filter(inRange);
   }
 
   async health() {
@@ -689,6 +756,8 @@ export class TallyService {
       }
       case "entryStatus":
         throw new QueryError("Entry status is answered by the writer.", "BAD_REQUEST");
+      case "report":
+        return runReport(this, q);
       case "getVoucher": {
         const company = await this.company(q.company);
         const v = (await this.vouchersOn(company, q.date)).find(

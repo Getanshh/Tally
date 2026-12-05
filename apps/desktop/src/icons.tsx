@@ -62,6 +62,11 @@ export const Icon = {
       <path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14.8c1.8.8 3 2.6 3.5 5.2" />
     </Svg>
   ),
+  chart: () => (
+    <Svg>
+      <path d="M4 20V10M10 20V4M16 20v-7M22 20H2" />
+    </Svg>
+  ),
   upload: () => (
     <Svg>
       <path d="M12 16V4M7 9l5-5 5 5" />

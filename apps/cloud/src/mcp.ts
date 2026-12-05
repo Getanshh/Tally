@@ -9,6 +9,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { z } from "zod";
 import {
   GST_REGISTRATION_TYPES,
+  REPORT_NAMES,
   ReadQuerySchema,
   type Operation,
   type ReadQueryInput,
@@ -72,7 +73,7 @@ export function createMcpHandler(hub: AgentHub, store: Store) {
         caller.companyId,
         { op: "read", params },
         { userId: caller.userId, via: "claude", source: tool, ...(summary ? { summary } : {}) },
-        ["listVouchers", "getVoucher", "purchaseOrders", "purchaseOrder"].includes(params.query)
+        ["listVouchers", "getVoucher", "purchaseOrders", "purchaseOrder", "report"].includes(params.query)
           ? 90_000
           : 45_000,
       );
@@ -267,6 +268,53 @@ export function createMcpHandler(hub: AgentHub, store: Store) {
             ...(a.voucher_type ? { voucherType: a.voucher_type } : {}),
             ...(a.party ? { party: a.party } : {}),
             ...(a.limit ? { limit: a.limit } : {}),
+          },
+          a.request_summary,
+        ),
+    );
+
+    server.registerTool(
+      "get_report",
+      {
+        title: "Accounts report",
+        description:
+          "Reports worked out from Tally's own balances and vouchers: trialBalance, profitAndLoss, balanceSheet, stockSummary (as of 'to'); outstanding (bills owed to us = receivable, or by us = payable, aged 0–30/31–60/61–90/91–180/over 180 days; optionally one party via 'ledger'); ledgerStatement (exact 'ledger', from–to, running balance); register (sales or purchase, from–to, returns deducted); gstSummary (output vs input tax by head, from–to; not a GST return). 'to' defaults to today; statements, registers and the GST summary need 'from' and take at most 92 days. Dates YYYY-MM-DD. Read-only.",
+        inputSchema: {
+          report: z.enum(REPORT_NAMES),
+          from: z
+            .string()
+            .regex(/^\d{4}-\d{2}-\d{2}$/)
+            .optional(),
+          to: z
+            .string()
+            .regex(/^\d{4}-\d{2}-\d{2}$/)
+            .optional(),
+          side: z.enum(["receivable", "payable"]).optional().describe("outstanding only"),
+          ledger: z
+            .string()
+            .min(1)
+            .max(200)
+            .optional()
+            .describe("Exact ledger (statement) or party (outstanding)."),
+          register: z.enum(["sales", "purchase"]).optional().describe("register only"),
+          detailed: z.boolean().optional().describe("Ledger-wise detail under each group."),
+          request_summary: summaryField,
+        },
+        annotations: { readOnlyHint: true },
+      },
+      async (a) =>
+        runRead(
+          caller,
+          "get_report",
+          {
+            query: "report",
+            report: a.report,
+            ...(a.from ? { from: a.from } : {}),
+            ...(a.to ? { to: a.to } : {}),
+            ...(a.side ? { side: a.side } : {}),
+            ...(a.ledger ? { ledger: a.ledger } : {}),
+            ...(a.register ? { register: a.register } : {}),
+            ...(a.detailed ? { detailed: true } : {}),
           },
           a.request_summary,
         ),

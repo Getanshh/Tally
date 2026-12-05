@@ -55,6 +55,71 @@ export function dateVars(
  * what Tally actually returns. VERIFY-ON-TALLY: every FETCH field name below.
  */
 export const requestCatalog = {
+  /**
+   * Every ledger's opening (as at the books' start) and closing balance as of `toIso`, from Tally's
+   * own computation with SVTODATE (reports, Phase 4). VERIFY-ON-TALLY (R20).
+   */
+  ledgerBalances: (
+    company: string,
+    fromIso: string,
+    toIso: string,
+    opts: { dateStyle?: DateStyle; currentDate?: string } = {},
+  ): ExportRequest => ({
+    type: ENVELOPE.TYPE_COLLECTION,
+    id: COLLECTIONS.LEDGER_BALANCES,
+    company,
+    staticVariables: dateVars(fromIso, toIso, opts.dateStyle, opts.currentDate),
+    tdl: buildCollectionTdl({
+      name: COLLECTIONS.LEDGER_BALANCES,
+      type: OBJECT_TYPES.LEDGER,
+      fetch: ["NAME", "PARENT", "OPENINGBALANCE", "CLOSINGBALANCE"],
+    }),
+  }),
+  /** Every stock item's closing quantity and value as of `toIso` (stock summary). VERIFY-ON-TALLY (R21). */
+  stockBalances: (
+    company: string,
+    fromIso: string,
+    toIso: string,
+    opts: { dateStyle?: DateStyle; currentDate?: string } = {},
+  ): ExportRequest => ({
+    type: ENVELOPE.TYPE_COLLECTION,
+    id: COLLECTIONS.STOCK_BALANCES,
+    company,
+    staticVariables: dateVars(fromIso, toIso, opts.dateStyle, opts.currentDate),
+    tdl: buildCollectionTdl({
+      name: COLLECTIONS.STOCK_BALANCES,
+      type: OBJECT_TYPES.STOCK_ITEM,
+      fetch: [
+        "NAME",
+        "PARENT",
+        "BASEUNITS",
+        "OPENINGBALANCE",
+        "OPENINGVALUE",
+        "CLOSINGBALANCE",
+        "CLOSINGVALUE",
+      ],
+    }),
+  }),
+  /**
+   * Outstanding bills of all party ledgers as of `toIso`: name, party, bill date, credit period and
+   * pending amount. VERIFY-ON-TALLY (R22): object type and field names.
+   */
+  bills: (
+    company: string,
+    fromIso: string,
+    toIso: string,
+    opts: { dateStyle?: DateStyle; currentDate?: string } = {},
+  ): ExportRequest => ({
+    type: ENVELOPE.TYPE_COLLECTION,
+    id: COLLECTIONS.BILLS,
+    company,
+    staticVariables: dateVars(fromIso, toIso, opts.dateStyle, opts.currentDate),
+    tdl: buildCollectionTdl({
+      name: COLLECTIONS.BILLS,
+      type: OBJECT_TYPES.BILL,
+      fetch: ["NAME", "PARENT", "BILLDATE", "BILLCREDITPERIOD", "CLOSINGBALANCE"],
+    }),
+  }),
   /** Ledgers with just what searches and balances need (agent use). VERIFY-ON-TALLY: R8 fields. */
   ledgersLite: (company: string): ExportRequest => ({
     type: ENVELOPE.TYPE_COLLECTION,
@@ -101,6 +166,7 @@ export const requestCatalog = {
           "BASEUNITS",
           "ISBATCHWISEON",
           "GSTDETAILS.*",
+          "HSNDETAILS.*",
           "STANDARDPRICELIST.*",
           "STANDARDCOSTLIST.*",
           "FULLPRICELIST.*",
