@@ -40,6 +40,7 @@ describe("read operations", () => {
       "read",
       "history",
       "prepare",
+      "post",
       "execute",
       "decide",
       "applyPolicy",
@@ -255,34 +256,41 @@ describe("agent → cloud messages", () => {
 });
 
 describe("prepare and decide", () => {
-  it("prepare validates a write without authorisation", () => {
+  const voucher = {
+    kind: "accountingVoucher",
+    voucherClass: "receipt",
+    voucherType: "Receipt",
+    date: "2026-04-01",
+    entries: [
+      { ledger: "HDFC Bank", side: "Dr", amount: "1,00,000" },
+      { ledger: "Ram Traders", side: "Cr", amount: 100000, billRef: { type: "against", name: "INV-7" } },
+    ],
+  };
+  const prep = (proposal: object) =>
+    ok({ op: "prepare", params: { requestId: "req_abcdefgh", requestedBy: "user_member1", proposal } });
+
+  it("prepare takes a typed proposal, never raw XML", () => {
+    expect(prep(voucher)).toBe(true);
     expect(
-      ok({
-        op: "prepare",
-        params: {
-          requestId: "req_abcdefgh",
-          requestedBy: "user_member1",
-          action: "create",
-          target: "voucher",
-          company: "X TEST",
-          proposal: {},
-        },
-      }),
+      prep({ kind: "party", name: "New Party", group: "Sundry Debtors", gstin: "24aaaaa0000a1z5" }),
     ).toBe(true);
+    expect(prep({ ...voucher, xml: "<ENVELOPE/>" })).toBe(false);
+    expect(prep({ ...voucher, voucherClass: "sales" })).toBe(false);
+    expect(prep({ ...voucher, entries: [voucher.entries[0]] })).toBe(false);
     expect(
-      ok({
-        op: "prepare",
-        params: {
-          requestId: "req_abcdefgh",
-          requestedBy: "user_member1",
-          action: "drop",
-          target: "voucher",
-          company: "X TEST",
-          proposal: {},
-        },
-      }),
+      prep({ ...voucher, entries: [{ ledger: "X", side: "Debit", amount: 1 }, voucher.entries[1]] }),
     ).toBe(false);
+    expect(prep({ kind: "party", name: "P", group: "Sundry Debtors" })).toBe(false);
+    expect(prep({ kind: "ledger", name: "Suspense", group: "Primary" })).toBe(false);
   });
+
+  it("post quotes the preview id and its hash", () => {
+    const base = { requestId: "req_abcdefgh", requestedBy: "user_member1", previewId: "pv_12345678" };
+    expect(ok({ op: "post", params: { ...base, previewHash: "d".repeat(64) } })).toBe(true);
+    expect(ok({ op: "post", params: base })).toBe(false);
+    expect(ok({ op: "post", params: { ...base, previewHash: "d".repeat(64), proposal: {} } })).toBe(false);
+  });
+
   it("approve needs the approver's code and the request hash; reject needs a reason", () => {
     expect(
       ok({

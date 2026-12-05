@@ -112,7 +112,7 @@ export const ExecuteParamsSchema = z
     company: companyName,
     /** SHA-256 (hex) of the canonical proposal JSON; the agent recomputes and compares it. */
     proposalHash: z.string().regex(/^[0-9a-f]{64}$/),
-    /** The proposal itself. Its detailed schema arrives with packages/core in Phase 2. */
+    /** For approval-level requests (Phase 3). Direct posts use the `post` operation instead. */
     proposal: z.record(z.string(), z.unknown()),
     /** For direct writes: the preview the user confirmed in Claude (from `prepare`). */
     previewId: id.optional(),
@@ -146,16 +146,100 @@ export const ExecuteParamsSchema = z
   });
 export type ExecuteParams = z.infer<typeof ExecuteParamsSchema>;
 
-/** Validate a write and return the exact preview (voucher, numbers, required level). Nothing is posted. */
+/* -------------------------------------------------------------- proposals (Phase 2) */
+
+/** Rupees as Claude gives them: "100000", "1,00,000.50" or a number. The agent converts to paise. */
+export const RupeesInputSchema = z.union([z.string().trim().min(1).max(20), z.number().positive().max(1e11)]);
+
+const ledgerName = z.string().trim().min(1).max(200);
+
+/** How a party line is matched to bills (Tally bill-wise details). Default: On Account. */
+export const BillRefSchema = z.discriminatedUnion("type", [
+  z.strictObject({ type: z.literal("onAccount") }),
+  z.strictObject({ type: z.literal("against"), name: z.string().trim().min(1).max(60) }),
+  z.strictObject({ type: z.literal("new"), name: z.string().trim().min(1).max(60) }),
+  z.strictObject({ type: z.literal("advance"), name: z.string().trim().min(1).max(60) }),
+]);
+export type BillRef = z.infer<typeof BillRefSchema>;
+
+export const LedgerEntryInputSchema = z.strictObject({
+  ledger: ledgerName,
+  side: z.enum(["Dr", "Cr"]),
+  amount: RupeesInputSchema,
+  billRef: BillRefSchema.optional(),
+});
+export type LedgerEntryInput = z.infer<typeof LedgerEntryInputSchema>;
+
+/** Voucher classes the agent can create in Phase 2, step 1 (ledger-only vouchers). */
+export const ACCOUNTING_VOUCHER_CLASSES = ["receipt", "payment", "contra", "journal"] as const;
+export type AccountingVoucherClass = (typeof ACCOUNTING_VOUCHER_CLASSES)[number];
+
+export const AccountingVoucherProposalSchema = z.strictObject({
+  kind: z.literal("accountingVoucher"),
+  voucherClass: z.enum(ACCOUNTING_VOUCHER_CLASSES),
+  /** Exact Tally voucher type name, e.g. "Receipt" or a company-specific variant. */
+  voucherType: z.string().trim().min(1).max(100),
+  date: isoDate,
+  entries: z.array(LedgerEntryInputSchema).min(2).max(30),
+  narration: z.string().max(500).optional(),
+});
+export type AccountingVoucherProposal = z.infer<typeof AccountingVoucherProposalSchema>;
+
+export const GST_REGISTRATION_TYPES = ["Regular", "Composition", "Unregistered", "Consumer"] as const;
+
+/** A new party ledger (D24). Created only through this explicit proposal. */
+export const PartyProposalSchema = z.strictObject({
+  kind: z.literal("party"),
+  name: z.string().trim().min(2).max(100),
+  /** Exact group, e.g. "Sundry Debtors" or a sub-group under it. */
+  group: z.string().trim().min(1).max(100),
+  gstin: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .regex(/^[0-9A-Z]{15}$/, "GSTIN has 15 letters and digits")
+    .optional(),
+  gstRegistrationType: z.enum(GST_REGISTRATION_TYPES).optional(),
+  /** Indian state name; worked out from the GSTIN when that is given. */
+  state: z.string().trim().min(2).max(60).optional(),
+  address: z.array(z.string().trim().min(1).max(100)).max(4).optional(),
+  pincode: z
+    .string()
+    .regex(/^\d{6}$/, "PIN code has 6 digits")
+    .optional(),
+});
+export type PartyProposal = z.infer<typeof PartyProposalSchema>;
+
+export const ProposalSchema = z.discriminatedUnion("kind", [
+  AccountingVoucherProposalSchema,
+  PartyProposalSchema,
+]);
+export type Proposal = z.infer<typeof ProposalSchema>;
+
+/**
+ * Validate a write and return the exact preview (voucher, numbers, required level). Nothing is
+ * posted. The agent keeps the preview; the cloud keeps nothing (D26).
+ */
 export const PrepareParamsSchema = z.strictObject({
   requestId: id,
   requestedBy: userId,
-  action: z.enum(WRITE_ACTIONS),
-  target: z.enum(WRITE_TARGETS),
-  company: companyName,
-  proposal: z.record(z.string(), z.unknown()),
+  /** Defaults to the agent's configured company. */
+  company: companyName.optional(),
+  proposal: ProposalSchema,
 });
 export type PrepareParams = z.infer<typeof PrepareParamsSchema>;
+
+/**
+ * Post a preview the user confirmed (level Direct). The agent re-validates everything against
+ * Tally, recomputes the preview and refuses if the hash differs.
+ */
+export const PostParamsSchema = z.strictObject({
+  requestId: id,
+  requestedBy: userId,
+  previewId: id,
+  previewHash: z.string().regex(/^[0-9a-f]{64}$/),
+});
+export type PostParams = z.infer<typeof PostParamsSchema>;
 
 /** Approval Centre decision on a pending request. Approving needs the approver's code. */
 export const DecideParamsSchema = z.discriminatedUnion("decision", [
@@ -256,6 +340,8 @@ export const ReadQuerySchema = z.discriminatedUnion("query", [
     party: z.string().max(200).optional(),
     limit: z.number().int().min(1).max(200).default(50),
   }),
+  z.strictObject({ query: z.literal("voucherTypes"), company: companyName.optional() }),
+  z.strictObject({ query: z.literal("entryStatus"), previewId: id }),
   z.strictObject({
     query: z.literal("getVoucher"),
     company: companyName.optional(),
@@ -284,6 +370,7 @@ export const OperationSchema = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("read"), params: ReadQuerySchema }),
   z.strictObject({ op: z.literal("history"), params: HistoryParamsSchema }),
   z.strictObject({ op: z.literal("prepare"), params: PrepareParamsSchema }),
+  z.strictObject({ op: z.literal("post"), params: PostParamsSchema }),
   z.strictObject({ op: z.literal("execute"), params: ExecuteParamsSchema }),
   z.strictObject({ op: z.literal("decide"), params: DecideParamsSchema }),
   z.strictObject({ op: z.literal("applyPolicy"), params: ApplyPolicyParamsSchema }),
@@ -295,6 +382,7 @@ export const OPERATION_NAMES = [
   "read",
   "history",
   "prepare",
+  "post",
   "execute",
   "decide",
   "applyPolicy",
@@ -333,6 +421,10 @@ export const ErrorSchema = z.strictObject({
     "RECORD_CHANGED",
     "DUPLICATE",
     "VALIDATION_FAILED",
+    /** Posted, but the read-back differs: a person must check it in Tally (rule 7). */
+    "FAILED_VERIFY",
+    /** Tally didn't answer: the entry may or may not be in Tally; checked by reference on retry. */
+    "OUTCOME_UNKNOWN",
     "LOW_MEMORY",
     "INTERNAL",
   ]),
