@@ -193,6 +193,19 @@ export class AgentHub {
     this.live.get(companyId)?.get(agentId)?.ws.close(CLOSE_UNAUTHORISED, "revoked");
   }
 
+  /** Counts for monitoring (no company names, no Tally data). */
+  readonly counts = { ok: 0, refused: 0, offline: 0, timeout: 0, licence: 0 };
+
+  stats(): { companiesOnline: number; agentsOnline: number; pending: number } {
+    let agentsOnline = 0;
+    for (const m of this.live.values()) agentsOnline += m.size;
+    return {
+      companiesOnline: [...this.live.values()].filter((m) => m.size).length,
+      agentsOnline,
+      pending: this.pending.size,
+    };
+  }
+
   /** Send an operation to this company's agent and wait for its answer. */
   async request(
     companyId: string,
@@ -202,16 +215,30 @@ export class AgentHub {
   ): Promise<AgentResponse> {
     // Every path to the agent passes here: the licence is checked once, for all of them.
     const blocked = await this.store.licenceBlock(companyId);
-    if (blocked) throw new LicenceError(blocked);
+    if (blocked) {
+      this.counts.licence++;
+      throw new LicenceError(blocked);
+    }
     const target = [...(this.live.get(companyId)?.values() ?? [])][0];
-    if (!target) return Promise.reject(new AgentOfflineError());
+    if (!target) {
+      this.counts.offline++;
+      throw new AgentOfflineError();
+    }
     const id = `req_${newToken(12)}`;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
+        this.counts.timeout++;
         reject(new AgentTimeoutError(Math.round(timeoutMs / 1000)));
       }, timeoutMs);
-      this.pending.set(id, { resolve, timer });
+      this.pending.set(id, {
+        resolve: (r) => {
+          if (r.ok) this.counts.ok++;
+          else this.counts.refused++;
+          resolve(r);
+        },
+        timer,
+      });
       this.send(target.ws, { type: "request", id, sentAt: new Date().toISOString(), actor, operation });
     });
   }

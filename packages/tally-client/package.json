@@ -6,6 +6,7 @@
   "description": "Low-level XML-over-HTTP client for TallyPrime: envelopes, encoding, parsing, serialised transport, health check",
   "exports": {
     ".": "./src/index.ts",
+    "./names": "./src/names.ts",
     "./transport": "./src/transport.ts"
   },
   "scripts": {

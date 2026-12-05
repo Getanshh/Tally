@@ -13,6 +13,7 @@ import { TallyBridgeOAuth } from "./oauth";
 import { createMcpHandler } from "./mcp";
 import { createApi } from "./api";
 import { createOperatorApi, OPERATOR_PAGE } from "./operator";
+import { Metrics } from "./metrics";
 import { ExpoPushSender, NoPushSender, PUSH_TEXT, type PushSender } from "./push";
 
 export interface RunningCloud {
@@ -26,6 +27,8 @@ export interface RunningCloud {
   pushStats: { sent: number; failed: number };
   close(): Promise<void>;
 }
+
+export const CLOUD_VERSION = "0.2.0";
 
 export async function startCloud(
   cfg: CloudConfig,
@@ -63,6 +66,8 @@ export async function startCloud(
   const app = express();
   app.disable("x-powered-by");
   app.set("trust proxy", 1);
+  const metrics = new Metrics(hub, pushStats);
+  app.use(metrics.middleware());
   app.use((req: Request, res: Response, next: NextFunction) => {
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Referrer-Policy", "no-referrer");
@@ -80,9 +85,13 @@ export async function startCloud(
     next();
   });
 
+  /** For the load balancer: 503 when the database doesn't answer. */
   app.get("/health", (_req, res) => {
-    res.json({ ok: true, service: "tallybridge-cloud", version: "0.1.0" });
+    db.system("SELECT 1")
+      .then(() => res.json({ ok: true, service: "tallybridge-cloud", version: CLOUD_VERSION }))
+      .catch(() => res.status(503).json({ ok: false, service: "tallybridge-cloud", error: "database" }));
   });
+  app.get("/metrics", metrics.handler(cfg.metricsTokenSha256 ?? null));
 
   const mcpUrl = new URL(`${cfg.publicUrl}/mcp`);
   app.use(

@@ -1,0 +1,10 @@
+node_modules
+**/node_modules
+dist
+data
+agent-data
+captured-fixtures
+.git
+.env
+.env.*
+apps/mobile/.expo

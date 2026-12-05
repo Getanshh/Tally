@@ -1,0 +1,107 @@
+name: Package
+
+# Builds what gets shipped: the cloud image (checked against PostgreSQL), and on Windows the agent
+# executable, its installer and the desktop app installer. Runs when packaging changes, on version
+# tags and by hand. Signing runs only when the certificate secrets are configured.
+on:
+  push:
+    tags: ["v*"]
+    paths:
+      - "packaging/**"
+      - "scripts/build-*.mjs"
+      - "Dockerfile"
+      - "deploy/**"
+      - "apps/desktop-shell/**"
+      - "apps/agent/src/protect.ts"
+      - "apps/agent/src/main.ts"
+      - ".github/workflows/package.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cloud-image:
+    runs-on: ubuntu-latest
+    services:
+      db:
+        image: postgres:16-bookworm
+        env:
+          POSTGRES_PASSWORD: ci-only
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Database roles (same as deploy/postgres-init.sql)
+        env:
+          PGPASSWORD: ci-only
+        run: psql -h localhost -U postgres -f deploy/postgres-init.sql
+      - run: docker build -t tallybridge-cloud:ci .
+      - name: Run the image against PostgreSQL
+        run: |
+          docker run -d --name cloud --network host \
+            -e DATABASE_URL=postgres://tallybridge:change-me@localhost:5432/tallybridge \
+            -e PUBLIC_URL=http://localhost:8787 tallybridge-cloud:ci
+          for i in $(seq 1 30); do curl -sf localhost:8787/health && break; sleep 2; done
+          curl -sf localhost:8787/health
+          curl -sf localhost:8787/.well-known/oauth-authorization-server > /dev/null
+          code=$(curl -s -o /dev/null -w '%{http_code}' -H 'content-type: application/json' \
+            -d '{"companyName":"CI TEST Co","name":"CI","email":"ci@example.com","password":"correct horse 1"}' \
+            localhost:8787/api/signup)
+          test "$code" = 201
+      - if: failure()
+        run: docker logs cloud
+
+  agent-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Sealed secrets with real DPAPI
+        run: pnpm vitest run apps/agent/test/protect.test.ts
+      - run: node scripts/build-agent.mjs
+      - name: The executable starts, protects its data key with DPAPI and asks to be enrolled
+        shell: pwsh
+        run: |
+          $d = Join-Path $env:RUNNER_TEMP "agent-data"
+          & dist\agent\tallybridge-agent.exe --data $d
+          if ($LASTEXITCODE -ne 1) { throw "expected exit 1 (not enrolled), got $LASTEXITCODE" }
+          $k = Get-Content (Join-Path $d "data-key.json") | ConvertFrom-Json
+          if ($k.kind -ne "dpapi") { throw "data key not protected with DPAPI" }
+      - name: WinSW (checked against its published release)
+        shell: pwsh
+        run: |
+          Invoke-WebRequest https://github.com/winsw/winsw/releases/download/v2.12.0/WinSW-x64.exe -OutFile dist\agent\WinSW-x64.exe
+          $h = (Get-FileHash dist\agent\WinSW-x64.exe -Algorithm SHA256).Hash
+          if ($h -ne "05B82D46AD331CC16BDC00DE5C6332C1EF818DF8CEEFCD49C726553209B3A0DA") { throw "WinSW checksum mismatch: $h" }
+      - name: Sign the agent (when a certificate is configured)
+        if: env.WINDOWS_CERT_PFX != ''
+        env:
+          WINDOWS_CERT_PFX: ${{ secrets.WINDOWS_CERT_PFX }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        shell: pwsh
+        run: |
+          [IO.File]::WriteAllBytes("$env:RUNNER_TEMP\cert.pfx", [Convert]::FromBase64String($env:WINDOWS_CERT_PFX))
+          $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" | Select-Object -Last 1
+          & $signtool sign /f "$env:RUNNER_TEMP\cert.pfx" /p $env:WINDOWS_CERT_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 dist\agent\tallybridge-agent.exe
+          Remove-Item "$env:RUNNER_TEMP\cert.pfx"
+      - name: Installer
+        shell: pwsh
+        run: |
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue)) {
+            if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+            $env:PATH += ";${env:ProgramFiles(x86)}\Inno Setup 6"
+          }
+          $v = (Get-Content apps\agent\package.json | ConvertFrom-Json).version
+          iscc /DAppVersion=$v "/DCloudUrl=${{ vars.TALLYBRIDGE_CLOUD_URL || 'http://localhost:8787' }}" packaging\agent\tallybridge-agent.iss
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tallybridge-agent-windows
+          path: |
+            dist/agent/tallybridge-agent.exe
+            dist/installers/*.exe

@@ -13,6 +13,8 @@ export interface CloudConfig {
   push?: { enabled: boolean; expoAccessToken: string | null };
   /** SHA-256 (hex) of the operator portal token; the portal is off when unset. */
   operatorTokenSha256?: string | null;
+  /** SHA-256 (hex) of the token for /metrics; off when unset. */
+  metricsTokenSha256?: string | null;
 }
 
 export function configFromEnv(env: NodeJS.ProcessEnv = process.env): CloudConfig {
@@ -30,6 +32,9 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): CloudConfig
     push: { enabled: env.PUSH_ENABLED === "true", expoAccessToken: env.EXPO_ACCESS_TOKEN?.trim() || null },
     operatorTokenSha256: /^[0-9a-fA-F]{64}$/.test(env.OPERATOR_TOKEN_SHA256 ?? "")
       ? env.OPERATOR_TOKEN_SHA256!.toLowerCase()
+      : null,
+    metricsTokenSha256: /^[0-9a-fA-F]{64}$/.test(env.METRICS_TOKEN_SHA256 ?? "")
+      ? env.METRICS_TOKEN_SHA256!.toLowerCase()
       : null,
   };
 }

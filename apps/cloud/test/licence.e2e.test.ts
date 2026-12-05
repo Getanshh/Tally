@@ -13,6 +13,7 @@ import { licenceState, LICENCE_GRACE_DAYS } from "../src/store";
 
 const redirect = "http://localhost:6274/callback";
 const OPERATOR_TOKEN = randomBytes(24).toString("base64url");
+const METRICS_TOKEN = randomBytes(24).toString("base64url");
 let cloud: RunningCloud;
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- loose JSON in tests
@@ -102,6 +103,7 @@ beforeAll(async () => {
       allowedOrigins: [],
       trialDays: 30,
       operatorTokenSha256: createHash("sha256").update(OPERATOR_TOKEN).digest("hex"),
+      metricsTokenSha256: createHash("sha256").update(METRICS_TOKEN).digest("hex"),
     },
     { quiet: true },
   );
@@ -344,5 +346,23 @@ describe("deleting", () => {
       },
     });
     expect(again.status).toBe(201);
+  });
+});
+
+describe("monitoring", () => {
+  it("health checks the database; metrics need their own token and carry no names", async () => {
+    expect((await call("/health")).body).toMatchObject({ ok: true });
+    expect((await call("/metrics")).status).toBe(401);
+    expect((await call("/metrics", { token: OPERATOR_TOKEN })).status).toBe(401);
+    const res = await fetch(`${cloud.url}/metrics`, {
+      headers: { authorization: `Bearer ${METRICS_TOKEN}` },
+    });
+    expect(res.status).toBe(200);
+    const text = await res.text();
+    expect(text).toMatch(/tallybridge_relay_total\{outcome="licence"\} [1-9]/);
+    expect(text).toMatch(/tallybridge_relay_total\{outcome="offline"\} [1-9]/);
+    expect(text).toContain('tallybridge_http_responses_total{group="api",class="2xx"}');
+    expect(text).not.toContain("TEST Co");
+    expect(text).not.toContain("@example.com");
   });
 });

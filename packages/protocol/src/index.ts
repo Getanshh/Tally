@@ -6,7 +6,7 @@
  * fields (e.g. an `xml` field) are rejected, and the agent builds all XML itself.
  */
 import { z } from "zod";
-import { REPORTS } from "@tally-bridge/tally-client";
+import { REPORTS } from "@tally-bridge/tally-client/names";
 
 export const PROTOCOL_VERSION = 1;
 

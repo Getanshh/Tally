@@ -1,0 +1,31 @@
+# Local, production-like run of the cloud with PostgreSQL:
+#   docker compose up --build
+# The cloud is then on http://localhost:8787. For a real deployment see docs/DEPLOY.md (TLS in
+# front, a managed PostgreSQL, secrets from the platform, never these example passwords).
+services:
+  db:
+    image: postgres:16-bookworm
+    environment:
+      POSTGRES_PASSWORD: example-superuser-password
+    volumes:
+      - ./deploy/postgres-init.sql:/docker-entrypoint-initdb.d/10-tallybridge.sql:ro
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      retries: 20
+  cloud:
+    build: .
+    image: tallybridge-cloud:local
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://tallybridge:change-me@db:5432/tallybridge
+      PUBLIC_URL: http://localhost:8787
+      ALLOWED_ORIGINS: http://localhost:5173
+      TRIAL_DAYS: "30"
+    ports:
+      - "8787:8787"
+volumes:
+  pgdata:
