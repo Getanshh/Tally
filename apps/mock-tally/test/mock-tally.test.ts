@@ -21,7 +21,14 @@ afterEach(async () => {
 describe("fixture loading & matching", () => {
   it("loads the synthetic fixtures and flags them as synthetic", () => {
     const fixtures = loadFixtures([DEFAULT_FIXTURES_DIR]);
-    expect(fixtures.map((f) => f.meta.name).sort()).toEqual(["banner", "companies"]);
+    expect(fixtures.map((f) => f.meta.name).sort()).toEqual([
+      "banner",
+      "companies",
+      "day-book",
+      "ledgers-lite",
+      "stock-items-lite",
+      "voucher-index",
+    ]);
     expect(fixtures.every((f) => f.meta.synthetic)).toBe(true);
   });
 

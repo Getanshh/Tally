@@ -54,6 +54,46 @@ export function dateVars(
  * what Tally actually returns. VERIFY-ON-TALLY: every FETCH field name below.
  */
 export const requestCatalog = {
+  /** Ledgers with just what searches and balances need (agent use). VERIFY-ON-TALLY: R8 fields. */
+  ledgersLite: (company: string): ExportRequest => ({
+    type: ENVELOPE.TYPE_COLLECTION,
+    id: COLLECTIONS.LEDGERS_LITE,
+    company,
+    tdl: buildCollectionTdl({
+      name: COLLECTIONS.LEDGERS_LITE,
+      type: OBJECT_TYPES.LEDGER,
+      fetch: [
+        "NAME",
+        "GUID",
+        "PARENT",
+        "CLOSINGBALANCE",
+        "LEDSTATENAME",
+        "PRICELEVEL",
+        "PARTYGSTIN",
+        "LEDGSTREGDETAILS.*",
+      ],
+    }),
+  }),
+  /** Stock items with just what searches need (agent use). */
+  stockItemsLite: (company: string): ExportRequest => ({
+    type: ENVELOPE.TYPE_COLLECTION,
+    id: COLLECTIONS.STOCK_ITEMS_LITE,
+    company,
+    tdl: buildCollectionTdl({
+      name: COLLECTIONS.STOCK_ITEMS_LITE,
+      type: OBJECT_TYPES.STOCK_ITEM,
+      fetch: [
+        "NAME",
+        "GUID",
+        "PARENT",
+        "BASEUNITS",
+        "CLOSINGBALANCE",
+        "CLOSINGVALUE",
+        "HSNDETAILS.*",
+        "GSTDETAILS.*",
+      ],
+    }),
+  }),
   /** Companies currently loaded in Tally (no company scope: this is cross-company). */
   loadedCompanies: (): ExportRequest => ({
     type: ENVELOPE.TYPE_COLLECTION,

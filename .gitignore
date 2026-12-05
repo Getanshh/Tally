@@ -13,3 +13,6 @@ coverage/
 # Raw captures from a real Tally company stay local until reviewed (see docs/SETUP-WINDOWS.md)
 captured-fixtures/
 .DS_Store
+# Local runtime data (embedded database, agent identity and history)
+data/
+agent-data/

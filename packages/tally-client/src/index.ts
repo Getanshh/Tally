@@ -14,3 +14,4 @@ export type { TallyEncoding, DecodedResponse } from "./xml/encoding";
 export { parseTallyXml, asArray, isNode, textOf, attrOf, findAll, findFirst } from "./xml/parse";
 export type { XmlNode, XmlValue } from "./xml/parse";
 // NOTE: TallyTransport is intentionally NOT re-exported here. See ./transport.ts.
+export * from "./parsers";

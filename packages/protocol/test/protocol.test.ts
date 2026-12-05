@@ -34,7 +34,16 @@ describe("read operations", () => {
         },
       }),
     ).toBe(true);
-    expect(OPERATION_NAMES).toEqual(["health", "export", "prepare", "execute", "decide", "applyPolicy"]);
+    expect(OPERATION_NAMES).toEqual([
+      "health",
+      "export",
+      "read",
+      "history",
+      "prepare",
+      "execute",
+      "decide",
+      "applyPolicy",
+    ]);
   });
 
   it.each([
@@ -326,5 +335,49 @@ describe("prepare and decide", () => {
         params: { policy, policyHash: "b".repeat(64), superAdminCode: code("user_admin1") },
       }),
     ).toBe(false);
+  });
+});
+
+describe("read queries and history", () => {
+  it("accepts the Phase 1 read queries and fills defaults", () => {
+    const r = parseCloudToAgent(req({ op: "read", params: { query: "searchLedgers", text: "ram" } }));
+    expect(r.ok).toBe(true);
+    if (r.ok && r.message.type === "request" && r.message.operation.op === "read") {
+      expect(r.message.operation.params).toMatchObject({ limit: 10 });
+    }
+    expect(ok({ op: "read", params: { query: "status" } })).toBe(true);
+    expect(
+      ok({
+        op: "read",
+        params: { query: "listVouchers", from: "2025-04-01", to: "2025-04-30", voucherType: "Sales" },
+      }),
+    ).toBe(true);
+    expect(
+      ok({
+        op: "read",
+        params: { query: "getVoucher", date: "2026-01-31", voucherType: "Sales", voucherNumber: "4970" },
+      }),
+    ).toBe(true);
+    expect(ok({ op: "history", params: { limit: 20 } })).toBe(true);
+  });
+  it("rejects unknown queries, blank searches and huge limits", () => {
+    expect(ok({ op: "read", params: { query: "dumpEverything" } })).toBe(false);
+    expect(ok({ op: "read", params: { query: "searchLedgers", text: "   " } })).toBe(false);
+    expect(
+      ok({
+        op: "read",
+        params: { query: "listVouchers", from: "2025-04-01", to: "2025-04-30", limit: 5000 },
+      }),
+    ).toBe(false);
+  });
+  it("carries the actor", () => {
+    const m = JSON.stringify({
+      type: "request",
+      id: "req_12345678",
+      sentAt: now,
+      actor: { userId: "user_member1", via: "claude", source: "search_ledgers" },
+      operation: { op: "health" },
+    });
+    expect(parseCloudToAgent(m).ok).toBe(true);
   });
 });

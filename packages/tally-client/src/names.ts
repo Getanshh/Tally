@@ -47,6 +47,8 @@ export const COLLECTIONS = {
   CURRENCIES: "TBCurrencies",
   VOUCHERS: "TBVouchers",
   VOUCHER_INDEX: "TBVoucherIndex",
+  LEDGERS_LITE: "TBLedgersLite",
+  STOCK_ITEMS_LITE: "TBStockItemsLite",
 } as const;
 
 /** Tally object type names used in <TYPE> of inline collections. */

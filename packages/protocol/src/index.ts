@@ -219,24 +219,104 @@ export const ApplyPolicyParamsSchema = z.strictObject({
 });
 export type ApplyPolicyParams = z.infer<typeof ApplyPolicyParamsSchema>;
 
+/* ------------------------------------------------------------- read queries */
+
+const searchText = z.string().trim().min(1).max(100);
+
+/**
+ * Read-only questions the agent answers from Tally (Phase 1 tools). The agent parses and
+ * summarises; the cloud only forwards. `company` defaults to the agent's configured company.
+ */
+export const ReadQuerySchema = z.discriminatedUnion("query", [
+  z.strictObject({ query: z.literal("status") }),
+  z.strictObject({
+    query: z.literal("searchLedgers"),
+    company: companyName.optional(),
+    text: searchText,
+    group: z.string().max(100).optional(),
+    limit: z.number().int().min(1).max(50).default(10),
+  }),
+  z.strictObject({
+    query: z.literal("ledgerBalance"),
+    company: companyName.optional(),
+    ledger: z.string().min(1).max(200),
+  }),
+  z.strictObject({
+    query: z.literal("searchStockItems"),
+    company: companyName.optional(),
+    text: searchText,
+    limit: z.number().int().min(1).max(50).default(10),
+  }),
+  z.strictObject({
+    query: z.literal("listVouchers"),
+    company: companyName.optional(),
+    from: isoDate,
+    to: isoDate,
+    voucherType: z.string().max(100).optional(),
+    party: z.string().max(200).optional(),
+    limit: z.number().int().min(1).max(200).default(50),
+  }),
+  z.strictObject({
+    query: z.literal("getVoucher"),
+    company: companyName.optional(),
+    date: isoDate,
+    voucherType: z.string().min(1).max(100),
+    voucherNumber: z.string().min(1).max(60),
+  }),
+]);
+export type ReadQuery = z.infer<typeof ReadQuerySchema>;
+export type ReadQueryInput = z.input<typeof ReadQuerySchema>;
+
+/** The agent's own activity history, for the desktop/mobile apps. */
+export const HistoryParamsSchema = z.strictObject({
+  limit: z.number().int().min(1).max(200).default(50),
+  beforeSeq: z.number().int().positive().optional(),
+  /** Only this user's entries (Users and Viewers see their own history). */
+  userId: userId.optional(),
+});
+export type HistoryParams = z.infer<typeof HistoryParamsSchema>;
+
 /* ------------------------------------------------------------------- messages */
 
 export const OperationSchema = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("health") }),
   z.strictObject({ op: z.literal("export"), params: ExportParamsSchema }),
+  z.strictObject({ op: z.literal("read"), params: ReadQuerySchema }),
+  z.strictObject({ op: z.literal("history"), params: HistoryParamsSchema }),
   z.strictObject({ op: z.literal("prepare"), params: PrepareParamsSchema }),
   z.strictObject({ op: z.literal("execute"), params: ExecuteParamsSchema }),
   z.strictObject({ op: z.literal("decide"), params: DecideParamsSchema }),
   z.strictObject({ op: z.literal("applyPolicy"), params: ApplyPolicyParamsSchema }),
 ]);
 export type Operation = z.infer<typeof OperationSchema>;
-export const OPERATION_NAMES = ["health", "export", "prepare", "execute", "decide", "applyPolicy"] as const;
+export const OPERATION_NAMES = [
+  "health",
+  "export",
+  "read",
+  "history",
+  "prepare",
+  "execute",
+  "decide",
+  "applyPolicy",
+] as const;
+
+/** Who caused a request: recorded in the agent's history. */
+export const ActorSchema = z.strictObject({
+  userId,
+  via: z.enum(["claude", "app", "system"]),
+  /** Claude's tool name or the app screen, for the history. */
+  source: z.string().max(80).optional(),
+  /** Claude's one-line summary of what the user asked, when Claude gives one. */
+  summary: z.string().max(300).optional(),
+});
+export type Actor = z.infer<typeof ActorSchema>;
 
 /** cloud → agent */
 export const RequestSchema = z.strictObject({
   type: z.literal("request"),
   id,
   sentAt: z.iso.datetime(),
+  actor: ActorSchema.optional(),
   operation: OperationSchema,
 });
 export type Request = z.infer<typeof RequestSchema>;
@@ -309,7 +389,14 @@ export const AgentToCloudSchema = z.discriminatedUnion("type", [
   EventSchema,
   PingSchema,
 ]);
-export const CloudToAgentSchema = z.discriminatedUnion("type", [RequestSchema, PingSchema]);
+/** cloud → agent, after a valid hello: the agent is accepted. */
+export const WelcomeSchema = z.strictObject({
+  type: z.literal("welcome"),
+  companyName: z.string().max(200),
+  serverTime: z.iso.datetime(),
+});
+
+export const CloudToAgentSchema = z.discriminatedUnion("type", [RequestSchema, PingSchema, WelcomeSchema]);
 export type AgentToCloud = z.infer<typeof AgentToCloudSchema>;
 export type CloudToAgent = z.infer<typeof CloudToAgentSchema>;
 
