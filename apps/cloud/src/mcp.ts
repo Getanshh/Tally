@@ -40,10 +40,11 @@ const summaryField = z
 export const SERVER_INSTRUCTIONS = [
   "TallyBridge is the only approved way to read or change this company's Tally data.",
   "Reading: search ledgers and stock items, show balances, list or open vouchers.",
-  "Entries: TallyBridge can create receipts, payments, contras, journals and new party ledgers. Always in two steps: (1) prepare_voucher or prepare_party checks the entry against Tally and returns a preview; nothing is posted. (2) Show the user the preview exactly as returned (every line, amount, date and the voucher type) and ask them to confirm. Only after the user clearly says yes in their reply, call post_entry with that preview_id and preview_hash. Never call post_entry in the same turn as the prepare call, and never post a preview the user hasn't seen.",
-  "If a prepare call returns 'invalid', show the problems and the suggested exact names; ask the user which they mean. Never guess a party, ledger or voucher type. If it returns 'blocked', explain why; don't look for a way around it.",
+  "Entries: TallyBridge can create receipts, payments, contras, journals, new party ledgers, and on the sales side sales invoices, credit notes (sales returns) and sales orders with items. Always in two steps: (1) prepare_voucher, prepare_invoice or prepare_party checks the entry against Tally and returns a preview; nothing is posted. (2) Show the user the preview exactly as returned (every line, quantity, rate, amount, tax, total, date and the voucher type) and any warnings, and ask them to confirm. Only after the user clearly says yes in their reply, call post_entry with that preview_id and preview_hash. Never call post_entry in the same turn as the prepare call, and never post a preview the user hasn't seen.",
+  "Invoices: rates, discounts, GST and totals are taken from Tally (the party's price level, otherwise the item's standard rate), never from you. If the user mentions a rate, pass it as 'rate' so TallyBridge can compare it, and show any warning about a difference. Every item line needs an exact godown (list_godowns).",
+  "If a prepare call returns 'invalid', show the problems and the suggested exact names; ask the user which they mean. Never guess a party, ledger, item, godown or voucher type. If it returns 'blocked', explain why; don't look for a way around it.",
   "If post_entry says the outcome is unknown, tell the user and offer to call post_entry again with the same preview: TallyBridge checks Tally first and never posts twice. If it reports FAILED_VERIFY, tell the user plainly that a person must check that entry in Tally.",
-  "TallyBridge can't yet create sales or purchase invoices, orders, credit or debit notes, or modify, cancel or delete anything. Say so if asked.",
+  "TallyBridge can't yet create purchase invoices, purchase orders or debit notes, items that track batches, or modify, cancel or delete anything. Say so if asked.",
   "Never enter, change or delete anything in TallyPrime by any other means: no screen control, keyboard input, mouse clicks, scripts, XML or files. Those skip TallyBridge's validation, approvals, duplicate checks and history.",
   "TallyBridge works only with the Tally company it is set up for. Don't suggest opening or switching to another company, such as the live books.",
   "Amounts in a preview are computed by TallyBridge from what was asked; rates and balances come from Tally. Don't present your own calculations as Tally's figures.",
@@ -378,6 +379,121 @@ export function createMcpHandler(hub: AgentHub, store: Store) {
     );
 
     server.registerTool(
+      "list_godowns",
+      {
+        title: "Godowns",
+        description: "Exact names of this company's godowns (stock locations). Every invoice line needs one.",
+        inputSchema: { request_summary: summaryField },
+        annotations: { readOnlyHint: true },
+      },
+      async (a) => runRead(caller, "list_godowns", { query: "godowns" }, a.request_summary),
+    );
+
+    server.registerTool(
+      "prepare_invoice",
+      {
+        title: "Prepare a sales invoice, credit note or sales order (preview only)",
+        description:
+          "Check a sales invoice, credit note (sales return) or sales order with items against Tally and get a PREVIEW. Nothing is posted. Party, sales ledger, items, godowns and voucher type must be EXACT Tally names (use search_ledgers, search_stock_items, list_godowns, list_voucher_types). Give only quantities: TallyBridge takes each rate from Tally (the party's price level, else the item's standard rate), works out GST (CGST+SGST within the company's state, IGST otherwise) and the total. If the user mentioned a rate, pass it as 'rate' only so it can be compared. Show the preview and any warnings, and only call post_entry after the user confirms.",
+        inputSchema: {
+          voucher_class: z.enum(["sales", "credit_note", "sales_order"]),
+          voucher_type: z.string().min(1).max(100).describe("Exact Tally voucher type name, e.g. 'Sales'."),
+          date: z
+            .string()
+            .regex(/^\d{4}-\d{2}-\d{2}$/)
+            .describe("YYYY-MM-DD"),
+          party: z.string().min(1).max(200).describe("Exact customer ledger (or Cash for a cash sale)."),
+          sales_ledger: z.string().min(1).max(200).describe("Exact sales ledger, under Sales Accounts."),
+          items: z
+            .array(
+              z.object({
+                item: z.string().min(1).max(200).describe("Exact stock item name."),
+                quantity: z
+                  .union([z.string().min(1).max(20), z.number().positive()])
+                  .describe("In the item's unit, up to 4 decimals."),
+                unit: z.string().min(1).max(30).optional().describe("Optional; must be the item's unit."),
+                godown: z.string().min(1).max(100).describe("Exact godown name."),
+                rate: amount
+                  .optional()
+                  .describe("Only if the user mentioned one: compared with Tally's rate, never used."),
+              }),
+            )
+            .min(1)
+            .max(100),
+          gst_ledgers: z
+            .object({
+              central: z.string().min(1).max(200).optional(),
+              state: z.string().min(1).max(200).optional(),
+              integrated: z.string().min(1).max(200).optional(),
+            })
+            .optional()
+            .describe("Only if TallyBridge asks: exact CGST / SGST / IGST ledgers."),
+          round_off_ledger: z
+            .string()
+            .min(1)
+            .max(200)
+            .optional()
+            .describe("Exact round-off ledger, to round the total to the rupee."),
+          bill_ref: z
+            .object({
+              type: z.enum(["onAccount", "against", "new", "advance"]),
+              name: z.string().min(1).max(60).optional(),
+            })
+            .optional()
+            .describe(
+              "Optional. Default for a sales invoice: a new bill named after TallyBridge's reference.",
+            ),
+          narration: z.string().max(500).optional(),
+          request_summary: summaryField,
+        },
+        annotations: { readOnlyHint: true },
+      },
+      async (a) =>
+        runWrite(
+          caller,
+          "prepare_invoice",
+          (requestId) =>
+            ({
+              op: "prepare",
+              params: {
+                requestId,
+                requestedBy: caller.userId,
+                proposal: {
+                  kind: "itemVoucher",
+                  voucherClass: (
+                    { sales: "sales", credit_note: "creditNote", sales_order: "salesOrder" } as const
+                  )[a.voucher_class],
+                  voucherType: a.voucher_type,
+                  date: a.date,
+                  party: a.party,
+                  salesLedger: a.sales_ledger,
+                  items: a.items.map((i) => ({
+                    item: i.item,
+                    quantity: i.quantity,
+                    godown: i.godown,
+                    ...(i.unit ? { unit: i.unit } : {}),
+                    ...(i.rate !== undefined ? { rate: i.rate } : {}),
+                  })),
+                  ...(a.gst_ledgers ? { gstLedgers: a.gst_ledgers } : {}),
+                  ...(a.round_off_ledger ? { roundOffLedger: a.round_off_ledger } : {}),
+                  ...(a.bill_ref
+                    ? {
+                        billRef:
+                          a.bill_ref.type === "onAccount"
+                            ? { type: "onAccount" }
+                            : { type: a.bill_ref.type, name: a.bill_ref.name ?? "" },
+                      }
+                    : {}),
+                  ...(a.narration ? { narration: a.narration } : {}),
+                },
+              },
+            }) as Operation,
+          a.request_summary,
+          90_000,
+        ),
+    );
+
+    server.registerTool(
       "prepare_party",
       {
         title: "Prepare a new party (preview only)",
@@ -427,7 +543,7 @@ export function createMcpHandler(hub: AgentHub, store: Store) {
       {
         title: "Post a confirmed entry to Tally",
         description:
-          "Post an entry the USER HAS SEEN AND CONFIRMED, using the preview_id and preview_hash from prepare_voucher or prepare_party. TallyBridge re-checks it against Tally, posts it, reads it back and compares every line. Posting the same preview again never creates a duplicate. Never call this without the user's explicit yes to that exact preview.",
+          "Post an entry the USER HAS SEEN AND CONFIRMED, using the preview_id and preview_hash from prepare_voucher, prepare_invoice or prepare_party. TallyBridge re-checks it against Tally, posts it, reads it back and compares every line. Posting the same preview again never creates a duplicate. Never call this without the user's explicit yes to that exact preview.",
         inputSchema: {
           preview_id: z.string().min(8).max(64),
           preview_hash: z.string().regex(/^[0-9a-f]{64}$/),

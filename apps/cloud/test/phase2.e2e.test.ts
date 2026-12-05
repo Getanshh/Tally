@@ -152,7 +152,7 @@ beforeAll(async () => {
     writePolicy: {
       writeEnabled: true,
       writeAllowedCompanies: [COMPANY],
-      allowedVoucherTypes: ["Receipt", "Payment"],
+      allowedVoucherTypes: ["Receipt", "Payment", "Sales"],
       directCapPaise: null,
       partyCreation: "direct",
       allowNonTestCompanies: false,
@@ -345,5 +345,59 @@ describe("entries through the Claude connector", () => {
     });
     expect(body(dup)).toMatchObject({ status: "invalid" });
     expect(textOf(dup)).toContain("Shree Ram Traders");
+  });
+
+  it("sales invoice: quantities from Claude, rates and GST from Tally, posted after confirmation", async () => {
+    const godowns = await ketan.callTool({ name: "list_godowns", arguments: {} });
+    expect(textOf(godowns)).toContain("Ahmedabad Depot");
+    const p = await ketan.callTool({
+      name: "prepare_invoice",
+      arguments: {
+        voucher_class: "sales",
+        voucher_type: "Sales",
+        date: "2026-06-15",
+        party: "Shree Ram Traders",
+        sales_ledger: "Domestic",
+        items: [{ item: "1030 PEANUT CHIKKI 10/-", quantity: 50, godown: "Main Location", rate: 9 }],
+        round_off_ledger: "Round Off",
+      },
+    });
+    expect(p.isError, textOf(p)).toBeFalsy();
+    const preview = body(p) as { status: string; previewId: string; previewHash: string; warnings: string[] };
+    expect(preview).toMatchObject({ status: "ready", preview: { total: "₹410.00", taxable: "₹390.00" } });
+    expect(preview.warnings.join(" ")).toContain("Tally's rate is used");
+    const before = tally.imports.vouchers.length;
+    const posted = await ketan.callTool({
+      name: "post_entry",
+      arguments: { preview_id: preview.previewId, preview_hash: preview.previewHash },
+    });
+    expect(body(posted)).toMatchObject({ status: "posted", verified: true, voucherType: "Sales" });
+    expect(tally.imports.vouchers).toHaveLength(before + 1);
+    // The cloud's audit log has no items, rates or amounts (D26).
+    const audit = JSON.stringify(
+      (await api(`/companies/${A.companyId}/audit`, { token: A.token })).body.events,
+    );
+    expect(audit).toContain("prepare_invoice");
+    expect(audit).not.toContain("PEANUT");
+    expect(audit).not.toContain("410");
+  });
+
+  it("a Viewer can't prepare an invoice; another company's token never reaches this agent", async () => {
+    const args = {
+      voucher_class: "sales",
+      voucher_type: "Sales",
+      date: "2026-06-15",
+      party: "Shree Ram Traders",
+      sales_ledger: "Domestic",
+      items: [{ item: "1030 PEANUT CHIKKI 10/-", quantity: 1, godown: "Main Location" }],
+    };
+    const viv = await connect("v@example.com", "viewer pass 12");
+    expect((await viv.callTool({ name: "prepare_invoice", arguments: args })).isError).toBe(true);
+    await viv.close();
+    const bina = await connect("b@example.com", "another pass 22");
+    const r = await bina.callTool({ name: "prepare_invoice", arguments: args });
+    expect(r.isError).toBe(true);
+    expect(textOf(r)).toContain("isn't connected");
+    await bina.close();
   });
 });
