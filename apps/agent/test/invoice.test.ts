@@ -4,6 +4,7 @@
  * (D2), GST from the item and the states (D5), godown on every line (D3); Claude's rate is only
  * compared (rule 2); every post is read back line by line (rule 7).
  */
+import { testChannel } from "./helpers";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { DEFAULT_FIXTURES_DIR, startMockTally, type MockTally } from "@tally-bridge/mock-tally";
 import { DEFAULT_CONNECTION } from "@tally-bridge/tally-client";
@@ -39,6 +40,7 @@ beforeEach(async () => {
     service,
     history,
     new Writer(service, entries, ON, new Poster(service.transport)),
+    (await testChannel(ON)).channel,
   );
 });
 afterEach(async () => {
@@ -297,6 +299,7 @@ describe("posting invoices", () => {
         { ...ON, allowedVoucherTypes: ["GST Sales - Local"] },
         new Poster(service.transport),
       ),
+      (await testChannel(ON)).channel,
     );
     expect((await prepare()).status).toBe("blocked");
     expect((await prepare({ voucherType: "GST Sales - Local" })).status).toBe("ready");

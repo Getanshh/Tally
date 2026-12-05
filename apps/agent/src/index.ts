@@ -1,7 +1,7 @@
 import { dirname, join } from "node:path";
 import type { TallyConnectionConfig } from "@tally-bridge/tally-client";
 import type { FetchLike } from "@tally-bridge/tally-client/transport";
-import { DEFAULT_WRITE_POLICY, type WritePolicy } from "@tally-bridge/core";
+import { DEFAULT_WRITE_POLICY, seedPolicy, type WritePolicy } from "@tally-bridge/core";
 import { Poster } from "@tally-bridge/poster";
 import { History } from "./history";
 import { RequestHandler } from "./handler";
@@ -9,6 +9,9 @@ import { TallyService } from "./tally-service";
 import { AgentConnection } from "./connection";
 import { EntryStore } from "./entries";
 import { Writer } from "./writer";
+import { loadAgentKeys, type AgentKeys } from "./keys";
+import { SecurityStore } from "./security";
+import { SecureChannel } from "./secure";
 
 export const AGENT_VERSION = "0.2.0";
 
@@ -21,8 +24,15 @@ export interface AgentOptions {
   historyPath: string;
   /** SQLite file for previews and their posting state, or ":memory:". Defaults next to the history. */
   entriesPath?: string;
-  /** The agent's own write policy (safety rules 1 and 5). Default: writes off. */
+  /**
+   * The agent's local write settings (safety rules 1 and 5). Default: writes off. The write switch,
+   * companies and TEST guard always apply; the rest seeds the first permission policy.
+   */
   writePolicy?: WritePolicy;
+  /** SQLite file for devices, authenticators and the policy, or ":memory:". Defaults next to the history. */
+  securityPath?: string;
+  /** The agent's key pair file, or null to keep it in memory. Defaults next to the history. */
+  keyPath?: string | null;
   tally: TallyConnectionConfig;
   defaultCompany?: string;
   educational?: boolean;
@@ -35,6 +45,11 @@ export interface RunningAgent {
   history: History;
   tally: TallyService;
   writer: Writer;
+  security: SecurityStore;
+  channel: SecureChannel;
+  keys: AgentKeys;
+  /** Set when no app is paired yet: the code to type into the first app (shown on the Tally computer). */
+  firstPairingCode: string | null;
   stop(): void;
 }
 
@@ -50,35 +65,66 @@ export async function startAgent(o: AgentOptions): Promise<RunningAgent> {
     o.entriesPath ??
       (o.historyPath === ":memory:" ? ":memory:" : join(dirname(o.historyPath), "entries.sqlite")),
   );
-  const writer = new Writer(
-    tally,
-    entries,
-    o.writePolicy ?? DEFAULT_WRITE_POLICY,
-    new Poster(tally.transport),
+  const inMemory = o.historyPath === ":memory:";
+  const security = await SecurityStore.open(
+    o.securityPath ?? (inMemory ? ":memory:" : join(dirname(o.historyPath), "security.sqlite")),
   );
-  const handler = new RequestHandler(tally, history, writer);
-  const connection = new AgentConnection(
+  const keys = await loadAgentKeys(
+    o.keyPath !== undefined ? o.keyPath : inMemory ? null : join(dirname(o.historyPath), "agent-key.json"),
+  );
+  const local = o.writePolicy ?? DEFAULT_WRITE_POLICY;
+  security.seedPolicy(seedPolicy(local));
+  const currentPolicy = () => {
+    const p = security.policy();
+    if (!p) throw new Error("The agent's permission policy is missing.");
+    return p;
+  };
+  const writer = new Writer(tally, entries, local, new Poster(tally.transport), currentPolicy);
+  // eslint-disable-next-line prefer-const -- the channel reports events through the connection made after it
+  let connection: AgentConnection;
+  const channel = new SecureChannel(security, keys, local, Date.now, {
+    policyApplied: (v) => connection.event("policyApplied", `version ${v}`),
+    devicePaired: () => connection.event("devicePaired"),
+    deviceRevoked: () => connection.event("deviceRevoked"),
+  });
+  const handler = new RequestHandler(tally, history, writer, channel);
+  connection = new AgentConnection(
     {
       cloudUrl: o.cloudUrl,
       token: o.token,
       agentId: o.agentId,
       companyId: o.companyId,
       version: AGENT_VERSION,
+      status: () => ({
+        policyVersion: currentPolicy().version,
+        agentPublicKey: keys.publicKeyB64,
+        pairingOpen: channel.pairingOpen,
+      }),
       ...(o.log ? { log: o.log } : {}),
     },
     handler,
     tally,
   );
+  // First start: a pairing code for the first app, shown only here on the Tally computer.
+  const firstPairingCode =
+    !security.hasActiveDevices() && currentPolicy().superAdmin === null
+      ? security.newPairingCode("local", null, "local").code
+      : null;
   connection.start();
   return {
     connection,
     history,
     tally,
     writer,
+    security,
+    channel,
+    keys,
+    firstPairingCode,
     stop() {
       connection.stop();
       history.close();
       entries.close();
+      security.close();
     },
   };
 }
@@ -88,6 +134,10 @@ export { TallyService } from "./tally-service";
 export { RequestHandler } from "./handler";
 export { Writer, newReference, entryHash } from "./writer";
 export { EntryStore } from "./entries";
+export { SecurityStore } from "./security";
+export { SecureChannel } from "./secure";
+export { loadAgentKeys } from "./keys";
+export { totpAt } from "./totp";
 export { writePolicyFromEnv } from "./config";
 export { enrol, loadIdentity, saveIdentity } from "./enrol";
 export { formatRupees, balanceText } from "./format";

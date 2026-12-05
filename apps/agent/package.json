@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@tally-bridge/core": "workspace:*",
+    "@tally-bridge/crypto": "workspace:*",
     "@tally-bridge/poster": "workspace:*",
     "@tally-bridge/protocol": "workspace:*",
     "@tally-bridge/tally-client": "workspace:*",

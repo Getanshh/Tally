@@ -41,6 +41,9 @@ importers:
       '@tally-bridge/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@tally-bridge/crypto':
+        specifier: workspace:*
+        version: link:../../packages/crypto
       '@tally-bridge/poster':
         specifier: workspace:*
         version: link:../../packages/poster
@@ -94,6 +97,9 @@ importers:
       '@tally-bridge/agent':
         specifier: workspace:*
         version: link:../agent
+      '@tally-bridge/crypto':
+        specifier: workspace:*
+        version: link:../../packages/crypto
       '@tally-bridge/mock-tally':
         specifier: workspace:*
         version: link:../mock-tally
@@ -152,6 +158,8 @@ importers:
       zod:
         specifier: ^4.1.0
         version: 4.6.7
+
+  packages/crypto: {}
 
   packages/poster:
     dependencies:

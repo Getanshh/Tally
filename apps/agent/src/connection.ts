@@ -13,6 +13,8 @@ export interface ConnectionOptions {
   agentId: string;
   companyId: string;
   version: string;
+  /** Sent in the hello: policy version, the agent's public key, whether pairing is open. */
+  status: () => { policyVersion: number; agentPublicKey: string; pairingOpen: boolean };
   log?: (msg: string) => void;
 }
 
@@ -58,6 +60,11 @@ export class AgentConnection {
     this.ws?.close(1000, "agent stopping");
   }
 
+  /** Tell the cloud something happened (no Tally data, no secrets). */
+  event(event: Extract<AgentToCloud, { type: "event" }>["event"], detail?: string): void {
+    this.send({ type: "event", event, at: new Date().toISOString(), ...(detail ? { detail } : {}) });
+  }
+
   private send(msg: AgentToCloud): void {
     if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(msg));
   }
@@ -87,7 +94,7 @@ export class AgentConnection {
         agentId: this.opts.agentId,
         businessId: this.opts.companyId,
         agentVersion: this.opts.version,
-        policyVersion: 0,
+        ...this.opts.status(),
         tallyReachable: reachable,
         companies,
       });

@@ -67,7 +67,7 @@ export class TallyTransport {
     if (method === "POST" && xml !== undefined) {
       const charset = this.config.requestEncoding === "utf-16le" ? "utf-16" : "utf-8";
       init.headers = { "Content-Type": `text/xml; charset=${charset}` };
-      init.body = encodeTallyRequest(xml, this.config.requestEncoding);
+      init.body = new Uint8Array(encodeTallyRequest(xml, this.config.requestEncoding));
     }
     let res: Response;
     let bytes: Uint8Array;

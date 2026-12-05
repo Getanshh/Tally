@@ -3,6 +3,7 @@
  * Tally (apps/mock-tally). Covers the safety rules: write switch and allow-lists (5), exact masters
  * (3), our own numbers (2), no duplicates on retry (6), read-back verification (7), history (9).
  */
+import { testChannel } from "./helpers";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { DEFAULT_FIXTURES_DIR, startMockTally, type MockTally } from "@tally-bridge/mock-tally";
 import { DEFAULT_CONNECTION } from "@tally-bridge/tally-client";
@@ -39,6 +40,7 @@ async function setup(policy: WritePolicy = ON) {
     service,
     history,
     new Writer(service, entries, policy, new Poster(service.transport)),
+    (await testChannel(policy)).channel,
   );
 }
 

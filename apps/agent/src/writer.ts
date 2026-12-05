@@ -25,6 +25,7 @@ import {
   type Checked,
   type Issue,
   type NewParty,
+  seedPolicy,
   type WritePolicy,
 } from "@tally-bridge/core";
 import {
@@ -37,7 +38,7 @@ import {
   voucherImportXml,
   type Mismatch,
 } from "@tally-bridge/poster";
-import type { PostParams, PrepareParams, Proposal } from "@tally-bridge/protocol";
+import type { AgentPolicy, PostParams, PrepareParams, Proposal } from "@tally-bridge/protocol";
 import { TallyTimeoutError, TallyUnreachableError, type ImportResult } from "@tally-bridge/tally-client";
 import type { EntryRow, EntryStore } from "./entries";
 import type { TallyService } from "./tally-service";
@@ -189,18 +190,28 @@ export class Writer {
   constructor(
     private readonly tally: TallyService,
     private readonly entries: EntryStore,
-    private readonly policy: WritePolicy,
+    private readonly local: WritePolicy,
     private readonly poster: Poster,
+    /** The permission policy in force (changed only with the Super Admin's code). */
+    private readonly policy: () => AgentPolicy = () => seedPolicy(local),
   ) {}
 
-  /** The local policy, for status screens (no secrets in it). */
+  /** What may be written, for status screens (no secrets in it). */
   get policySummary() {
+    const p = this.policy();
     return {
-      writeEnabled: this.policy.writeEnabled,
-      writeAllowedCompanies: this.policy.writeAllowedCompanies,
-      allowedVoucherTypes: this.policy.allowedVoucherTypes,
-      directCap: this.policy.directCapPaise === null ? null : formatRupees(this.policy.directCapPaise),
-      partyCreation: this.policy.partyCreation,
+      writeEnabled: this.local.writeEnabled,
+      writeAllowedCompanies: this.local.writeAllowedCompanies,
+      policyVersion: p.version,
+      allowedVoucherTypes: p.allowedVoucherTypes,
+      operations: Object.fromEntries(
+        Object.entries(p.operations).map(([k, r]) => [
+          k,
+          r.level === "direct" && r.directCapPaise !== null
+            ? `direct up to ${formatRupees(r.directCapPaise)}`
+            : r.level,
+        ]),
+      ),
     };
   }
 
@@ -230,15 +241,35 @@ export class Writer {
     }
   }
 
-  private decide(n: Normalized) {
-    return n.kind === "party"
-      ? decideWrite(this.policy, { kind: "party", company: n.company })
-      : decideWrite(this.policy, {
-          kind: n.kind,
-          company: n.company,
-          voucherType: n.voucherType,
-          amountPaise: n.totalPaise,
-        });
+  private decide(n: Normalized, userId: string) {
+    const policy = this.policy();
+    if (n.kind === "party")
+      return decideWrite(this.local, { kind: "party", company: n.company, userId }, policy);
+    return n.kind === "itemVoucher"
+      ? decideWrite(
+          this.local,
+          {
+            kind: n.kind,
+            voucherClass: n.voucherClass,
+            company: n.company,
+            voucherType: n.voucherType,
+            amountPaise: n.totalPaise,
+            userId,
+          },
+          policy,
+        )
+      : decideWrite(
+          this.local,
+          {
+            kind: n.kind,
+            voucherClass: n.voucherClass,
+            company: n.company,
+            voucherType: n.voucherType,
+            amountPaise: n.totalPaise,
+            userId,
+          },
+          policy,
+        );
   }
 
   /* --------------------------------------------------------------- prepare */
@@ -262,7 +293,7 @@ export class Writer {
       };
     }
     const n = checked.value;
-    const decision = this.decide(n);
+    const decision = this.decide(n, params.requestedBy);
     if (!decision.allowed) {
       return {
         ok: true,
@@ -418,8 +449,8 @@ export class Writer {
       );
     }
 
-    // 2. Policy, from the agent's own settings, again.
-    const decision = this.decide(stored);
+    // 2. Policy, from the agent's own settings and current permissions, again.
+    const decision = this.decide(stored, entry.userId);
     if (!decision.allowed) return refuse("POLICY_DENIED", decision.reason, { outcome: "POLICY_DENIED" });
 
     // 3. Re-check against FRESH masters and recompute; it must be exactly what the user saw.

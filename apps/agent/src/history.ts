@@ -100,7 +100,9 @@ export async function openSqlite(path: string): Promise<SqliteDb> {
   const { DatabaseSync } = await import("node:sqlite");
   process.emitWarning = original;
   if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
-  return new DatabaseSync(path) as unknown as SqliteDb;
+  const db = new DatabaseSync(path) as unknown as SqliteDb;
+  db.exec("PRAGMA busy_timeout = 5000");
+  return db;
 }
 
 export class History {
@@ -123,6 +125,19 @@ export class History {
   }
 
   append(input: HistoryInput): HistoryEntry {
+    // IMMEDIATE: the agent and its command line may both append; the chain must not fork.
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const e = this.appendInTx(input);
+      this.db.exec("COMMIT");
+      return e;
+    } catch (err) {
+      this.db.exec("ROLLBACK");
+      throw err;
+    }
+  }
+
+  private appendInTx(input: HistoryInput): HistoryEntry {
     const last = this.db.prepare("SELECT seq, hash FROM history ORDER BY seq DESC LIMIT 1").get() as
       { seq: number; hash: string } | undefined;
     const base = { ...input, seq: (last?.seq ?? 0) + 1, at: new Date().toISOString() };

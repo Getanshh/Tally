@@ -1,29 +1,33 @@
 /**
  * Turns one cloud request into one response, and records it in the agent's history.
- * Phase 2 step 1: reads, plus `prepare` and `post` for Direct entries, decided by the Writer.
- * Approval operations (execute, decide, applyPolicy) are refused until Phase 3.
+ * Reads; `prepare` and `post` for Direct entries, decided by the Writer; `pair` and `secure` for
+ * the apps' end-to-end encrypted channel (devices, authenticators, permissions).
+ * Approval operations (execute, decide) are refused until Phase 3.
  */
 import { TallyError, TallyTimeoutError, TallyUnreachableError } from "@tally-bridge/tally-client";
 import type { Request, Response } from "@tally-bridge/protocol";
 import type { History } from "./history";
+import type { ChannelOutcome, SecureChannel } from "./secure";
 import { QueryError, type TallyService } from "./tally-service";
 import type { Writer, WriteOutcome } from "./writer";
 
 type ErrorCode = NonNullable<Response["error"]>["code"];
 
-const NOT_YET = new Set(["execute", "decide", "applyPolicy"]);
+const NOT_YET = new Set(["execute", "decide"]);
 
 export class RequestHandler {
   constructor(
     private readonly tally: TallyService,
     private readonly history: History,
     private readonly writer: Writer,
+    private readonly channel: SecureChannel,
   ) {}
 
   async handle(req: Request): Promise<Response> {
     const started = Date.now();
     const op = req.operation;
     let writeDetail: Record<string, unknown> | null = null;
+    let historyOp: string | null = null;
     const done = (ok: boolean, data?: unknown, error?: { code: ErrorCode; message: string }): Response => {
       const durationMs = Date.now() - started;
       if (op.op !== "history") {
@@ -33,19 +37,24 @@ export class RequestHandler {
           via: req.actor?.via ?? "system",
           source: req.actor?.source ?? null,
           summary: req.actor?.summary ?? null,
-          op: op.op === "read" ? `read:${op.params.query}` : op.op,
+          op: historyOp ?? (op.op === "read" ? `read:${op.params.query}` : op.op),
           detail:
             op.op === "read"
               ? { ...op.params }
               : op.op === "prepare"
                 ? { proposal: op.params.proposal, ...(writeDetail ?? {}) }
                 : (writeDetail ?? {}),
-          status: ok ? "ok" : refused ? "refused" : "error",
+          status: ok && writeDetail?.ok !== false ? "ok" : refused || ok ? "refused" : "error",
           durationMs,
           error: error?.message ?? null,
         });
       }
       return { type: "response", id: req.id, ok, durationMs, ...(ok ? { data } : { error }) };
+    };
+    const fromChannel = (c: ChannelOutcome): Response => {
+      writeDetail = c.detail;
+      historyOp = c.op ?? null;
+      return c.ok ? done(true, c.data) : done(false, undefined, { code: c.code, message: c.message });
     };
     const fromWrite = (w: WriteOutcome): Response => {
       writeDetail = w.detail;
@@ -82,6 +91,10 @@ export class RequestHandler {
               message: "requestedBy doesn't match the caller.",
             });
           return fromWrite(await this.writer.post(op.params));
+        case "pair":
+          return fromChannel(await this.channel.pair(op.params, req.actor));
+        case "secure":
+          return fromChannel(await this.channel.secure(op.params, req.actor));
         case "history":
           return done(
             true,
