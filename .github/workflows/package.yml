@@ -5,7 +5,9 @@ name: Package
 # tags and by hand. Signing runs only when the certificate secrets are configured.
 on:
   push:
+    branches: ["**"]
     tags: ["v*"]
+    # Branch pushes only when packaging changes (path filters don't apply to tags).
     paths:
       - "packaging/**"
       - "scripts/build-*.mjs"
