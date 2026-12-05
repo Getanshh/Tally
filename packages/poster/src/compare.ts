@@ -2,8 +2,13 @@
  * Safety rule 7: after every post, read it back and compare. Any difference is FAILED_VERIFY,
  * shown loudly; nothing is ever fixed automatically.
  */
-import type { AccountingVoucher, NewParty } from "@tally-bridge/core";
-import type { LedgerRecord, VoucherRecord } from "@tally-bridge/tally-client";
+import type { AccountingVoucher, ItemVoucher, NewParty } from "@tally-bridge/core";
+import {
+  parseTallyQuantity,
+  parseTallyRate,
+  type LedgerRecord,
+  type VoucherRecord,
+} from "@tally-bridge/tally-client";
 import { signedPaise } from "./xml";
 
 export interface Mismatch {
@@ -57,5 +62,90 @@ export function compareParty(expected: NewParty, actual: LedgerRecord): Mismatch
   check("group", expected.group, actual.group);
   check("gstin", expected.gstin, actual.gstin);
   check("state", expected.state, actual.state);
+  return out;
+}
+
+/** Compare two multisets of keys; report what's missing and what's extra. */
+function multiset(field: string, want: string[], got: string[], out: Mismatch[]): void {
+  const remaining = [...got];
+  for (const w of want) {
+    const i = remaining.indexOf(w);
+    if (i >= 0) remaining.splice(i, 1);
+    else out.push({ field, expected: w, actual: "(missing)" });
+  }
+  for (const r of remaining) out.push({ field, expected: "(none)", actual: r });
+}
+
+/**
+ * Invoice read-back (rule 7): party, date, reference, every item line (item, quantity, rate,
+ * amount, godown, sales ledger), every tax and round-off line, and the total.
+ */
+export function compareItemVoucher(
+  expected: ItemVoucher,
+  reference: string,
+  actual: VoucherRecord,
+): Mismatch[] {
+  const out: Mismatch[] = [];
+  const check = (field: string, e: string | null, a: string | null) => {
+    if (!same(e, a)) out.push({ field, expected: e ?? "(none)", actual: a ?? "(none)" });
+  };
+  const s = expected.voucherClass === "creditNote" ? -1 : 1;
+  check("date", expected.date, actual.date);
+  check("voucherType", expected.voucherType, actual.voucherType);
+  check("reference", reference, actual.reference);
+  check("party", expected.party, actual.party);
+  if (actual.cancelled) out.push({ field: "cancelled", expected: "No", actual: "Yes" });
+  if (actual.optional) out.push({ field: "optional", expected: "No", actual: "Yes" });
+
+  const itemKey = (item: string, qty: string, rate: string, paise: number, godown: string | null) =>
+    `${item} | ${qty} | ${rate} | ${paise} | ${godown ?? "(no godown)"}`;
+  const want = expected.items.map((l) =>
+    itemKey(l.item, String(l.qtyE4), String(l.rateE4), s * l.amountPaise, l.godown),
+  );
+  const got = actual.itemLines.map((l) => {
+    let qty = l.quantity ?? "?";
+    let rate = l.rate ?? "?";
+    try {
+      qty = String(parseTallyQuantity(l.quantity ?? "").e4);
+    } catch {
+      /* kept as written: it will show as a mismatch */
+    }
+    try {
+      rate = String(parseTallyRate(l.rate ?? "").e4);
+    } catch {
+      /* as above */
+    }
+    return itemKey(l.item, qty, rate, l.amountPaise, l.godown);
+  });
+  multiset("item", want, got, out);
+  for (const l of actual.itemLines)
+    if (l.ledger !== null && l.ledger !== expected.salesLedger)
+      out.push({ field: "salesLedger", expected: expected.salesLedger, actual: l.ledger });
+
+  // Ledger lines: party, taxes, round-off. Tally may also list the sales ledger as a line.
+  const key = (ledger: string, paise: number) => `${ledger} | ${paise}`;
+  const wantLedgers = [
+    key(expected.party, -s * expected.totalPaise),
+    ...expected.taxes.map((t) => key(t.ledger, s * t.amountPaise)),
+    ...(expected.roundOff ? [key(expected.roundOff.ledger, s * expected.roundOff.amountPaise)] : []),
+  ];
+  const salesLines = actual.ledgerLines.filter((l) => l.ledger === expected.salesLedger);
+  if (salesLines.length) {
+    const sum = salesLines.reduce((t, l) => t + l.amountPaise, 0);
+    if (sum !== s * expected.taxablePaise)
+      out.push({ field: "salesLedger", expected: String(s * expected.taxablePaise), actual: String(sum) });
+  }
+  multiset(
+    "line",
+    wantLedgers,
+    actual.ledgerLines
+      .filter((l) => l.ledger !== expected.salesLedger)
+      .map((l) => key(l.ledger, l.amountPaise)),
+    out,
+  );
+  const party = actual.ledgerLines.find((l) => l.ledger === expected.party);
+  const total = party ? Math.abs(party.amountPaise) : actual.totalPaise;
+  if (total !== expected.totalPaise)
+    out.push({ field: "total", expected: String(expected.totalPaise), actual: String(total) });
   return out;
 }

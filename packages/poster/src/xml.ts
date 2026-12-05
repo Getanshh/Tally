@@ -3,7 +3,7 @@
  * own masters, never raw text from Claude; every value is XML-escaped.
  * VERIFY-ON-TALLY (W1, W2): exact import shapes accepted by TallyPrime 6.
  */
-import type { AccountingVoucher, NewParty } from "@tally-bridge/core";
+import type { AccountingVoucher, ItemVoucher, NewParty } from "@tally-bridge/core";
 import {
   BILL_TYPES,
   ENVELOPE,
@@ -13,6 +13,9 @@ import {
   VOUCHER_TAGS as V,
   escapeXml,
   formatPaise,
+  formatScaledDecimal,
+  formatTallyQuantity,
+  formatTallyRate,
   toTallyDate,
 } from "@tally-bridge/tally-client";
 
@@ -103,4 +106,81 @@ export function partyImportXml(p: NewParty): string {
     `</${L.GST_REG}>` +
     `</${L.LEDGER}>`;
   return importEnvelope(p.company, IMPORT_IDS.MASTERS, ledger);
+}
+
+/**
+ * Sales invoice, credit note or sales order with items, in Tally's invoice view.
+ * Sales: party Dr (negative), items, tax and round-off Cr (positive). Credit note: the reverse.
+ * VERIFY-ON-TALLY (W11): inventory, batch and accounting allocation shapes; sales orders.
+ */
+export function itemVoucherImportXml(v: ItemVoucher, reference: string): string {
+  const date = toTallyDate(v.date);
+  // Sales and orders credit the items; a credit note (sales return) debits them.
+  const s = v.voucherClass === "creditNote" ? -1 : 1;
+  const ledgerLine = (ledger: string, signed: number, isParty: boolean, bill = "") =>
+    `<${V.INVOICE_LEDGER_ENTRY}>` +
+    el(V.LEDGERNAME, ledger) +
+    el(V.ISDEEMEDPOSITIVE, signed < 0 ? "Yes" : "No") +
+    el(V.ISPARTYLEDGER, isParty ? "Yes" : "No") +
+    el(V.AMOUNT, formatPaise(signed)) +
+    bill +
+    `</${V.INVOICE_LEDGER_ENTRY}>`;
+  const partyAmount = formatPaise(-s * v.totalPaise);
+  const bill = v.billRef
+    ? `<${V.BILL_ALLOCATION}>` +
+      (v.billRef.type === "onAccount" ? "" : el(V.BILL_NAME, v.billRef.name)) +
+      el(V.BILL_TYPE, BILL_TYPES[v.billRef.type]) +
+      el(V.AMOUNT, partyAmount) +
+      `</${V.BILL_ALLOCATION}>`
+    : "";
+  const items = v.items
+    .map((l) => {
+      const amount = formatPaise(s * l.amountPaise);
+      const qty = formatTallyQuantity(l.qtyE4, l.unit);
+      const deemed = s < 0 ? "Yes" : "No";
+      return (
+        `<${V.INVENTORY_ENTRY}>` +
+        el(V.STOCKITEMNAME, l.item) +
+        el(V.ISDEEMEDPOSITIVE, deemed) +
+        el(V.RATE, formatTallyRate(l.rateE4, l.unit)) +
+        (l.discountE2 ? el(V.DISCOUNT, formatScaledDecimal(l.discountE2, 2)) : "") +
+        el(V.AMOUNT, amount) +
+        el(V.ACTUALQTY, qty) +
+        el(V.BILLEDQTY, qty) +
+        `<${V.BATCH_ALLOCATION}>` +
+        el(V.GODOWNNAME, l.godown) +
+        el(V.BATCHNAME, V.PRIMARY_BATCH) +
+        el(V.AMOUNT, amount) +
+        el(V.ACTUALQTY, qty) +
+        el(V.BILLEDQTY, qty) +
+        `</${V.BATCH_ALLOCATION}>` +
+        `<${V.ACCOUNTING_ALLOCATION}>` +
+        el(V.LEDGERNAME, v.salesLedger) +
+        el(V.ISDEEMEDPOSITIVE, deemed) +
+        el(V.AMOUNT, amount) +
+        `</${V.ACCOUNTING_ALLOCATION}>` +
+        `</${V.INVENTORY_ENTRY}>`
+      );
+    })
+    .join("");
+  const voucher =
+    `<${V.VOUCHER} ${V.ATTR_VCHTYPE}="${escapeXml(v.voucherType)}" ${V.ATTR_ACTION}="${V.ACTION_CREATE}" ${V.ATTR_OBJVIEW}="${V.INVOICE_VIEW}">` +
+    el(V.DATE, date) +
+    el(V.EFFECTIVEDATE, date) +
+    el(V.VOUCHERTYPENAME, v.voucherType) +
+    el(V.REFERENCE, reference) +
+    (v.narration ? el(V.NARRATION, v.narration) : "") +
+    el(V.PARTYLEDGERNAME, v.party) +
+    el(V.PARTYNAME, v.party) +
+    el(V.STATENAME, v.partyState) +
+    el(V.PLACEOFSUPPLY, v.partyState) +
+    el(V.PERSISTEDVIEW, V.INVOICE_VIEW) +
+    el(V.ISINVOICE, "Yes") +
+    el(V.ISOPTIONAL, "No") +
+    ledgerLine(v.party, -s * v.totalPaise, true, bill) +
+    items +
+    v.taxes.map((t) => ledgerLine(t.ledger, s * t.amountPaise, false)).join("") +
+    (v.roundOff ? ledgerLine(v.roundOff.ledger, s * v.roundOff.amountPaise, false) : "") +
+    `</${V.VOUCHER}>`;
+  return importEnvelope(v.company, IMPORT_IDS.VOUCHERS, voucher);
 }
