@@ -28,6 +28,18 @@ const summaryField = z
     "One short sentence describing what the user asked for, recorded in the company's activity history.",
   );
 
+/**
+ * Sent to Claude when it connects. Advisory only: the real protection is that the agent refuses
+ * writes and that Claude is never given screen or keyboard access to TallyPrime.
+ */
+export const SERVER_INSTRUCTIONS = [
+  "TallyBridge is the only approved way to read or change this company's Tally data.",
+  "In this version TallyBridge is read-only: it can search ledgers and stock items, show balances and list or open vouchers. It cannot create, change, cancel or delete anything yet.",
+  "If the user asks for an entry or a change, say that TallyBridge can't post entries yet. Never enter, change or delete anything in TallyPrime by any other means: no screen control, keyboard input, mouse clicks, scripts, XML or files. Those skip TallyBridge's validation, approvals, duplicate checks and history.",
+  "TallyBridge works only with the Tally company it is set up for. Don't suggest opening or switching to another company, such as the live books.",
+  "Amounts, rates and taxes come from Tally. Don't present your own calculations as Tally's figures.",
+].join("\n\n");
+
 const text = (t: string, isError = false) => ({
   content: [{ type: "text" as const, text: t }],
   ...(isError ? { isError: true } : {}),
@@ -77,7 +89,10 @@ export function createMcpHandler(hub: AgentHub, store: Store) {
   }
 
   function build(caller: Caller): McpServer {
-    const server = new McpServer({ name: "TallyBridge", version: "0.1.0" });
+    const server = new McpServer(
+      { name: "TallyBridge", version: "0.1.0" },
+      { instructions: SERVER_INSTRUCTIONS },
+    );
 
     server.registerTool(
       "tally_status",
