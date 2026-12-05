@@ -73,6 +73,7 @@ jobs:
           $d = Join-Path $env:RUNNER_TEMP "agent-data"
           & dist\agent\tallybridge-agent.exe --data $d
           if ($LASTEXITCODE -ne 1) { throw "expected exit 1 (not enrolled), got $LASTEXITCODE" }
+          $global:LASTEXITCODE = 0
           $k = Get-Content (Join-Path $d "data-key.json") | ConvertFrom-Json
           if ($k.kind -ne "dpapi") { throw "data key not protected with DPAPI" }
       - name: WinSW (checked against its published release)
@@ -107,3 +108,43 @@ jobs:
           path: |
             dist/agent/tallybridge-agent.exe
             dist/installers/*.exe
+
+  desktop-windows:
+    runs-on: windows-latest
+    env:
+      TALLYBRIDGE_CLOUD_URL: ${{ vars.TALLYBRIDGE_CLOUD_URL || 'http://localhost:8787' }}
+      TALLYBRIDGE_UPDATE_URL: ${{ vars.TALLYBRIDGE_UPDATE_URL || 'https://updates.invalid/desktop' }}
+      WINDOWS_PUBLISHER_NAME: ${{ vars.WINDOWS_PUBLISHER_NAME || 'TallyBridge' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Installer (signed when a certificate is configured)
+        working-directory: apps/desktop-shell
+        env:
+          CSC_LINK: ${{ secrets.WINDOWS_CERT_PFX }}
+          CSC_KEY_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        shell: pwsh
+        run: |
+          node build.mjs
+          if (-not $env:CSC_LINK) { Remove-Item Env:CSC_LINK; Remove-Item Env:CSC_KEY_PASSWORD }
+          npx electron-builder --config electron-builder.yml --win nsis --publish never
+      - name: Microsoft Store package (when the Partner Center identity is configured)
+        if: vars.MSSTORE_IDENTITY_NAME != ''
+        working-directory: apps/desktop-shell
+        env:
+          MSSTORE_IDENTITY_NAME: ${{ vars.MSSTORE_IDENTITY_NAME }}
+          MSSTORE_PUBLISHER: ${{ vars.MSSTORE_PUBLISHER }}
+          MSSTORE_PUBLISHER_DISPLAY_NAME: ${{ vars.MSSTORE_PUBLISHER_DISPLAY_NAME }}
+        run: npx electron-builder --config electron-builder.yml --win appx --publish never
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tallybridge-desktop-windows
+          path: |
+            dist/desktop/*.exe
+            dist/desktop/*.appx
+            dist/desktop/latest.yml

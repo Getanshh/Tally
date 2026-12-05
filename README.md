@@ -19,7 +19,7 @@ desktop app before it is posted, and every posted voucher is read back and verif
 
 ## Development
 
-Requires Node 20+ and pnpm 10 (`corepack enable`).
+Requires Node 22.5+ (the agent uses `node:sqlite`) and pnpm 10 (`corepack enable`).
 
 ```bash
 pnpm install

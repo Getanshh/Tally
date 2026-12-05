@@ -110,7 +110,11 @@ pnpm capture-fixtures --company "<TEST company>"   # run on the Tally server onl
 - `packages/crypto` — WebCrypto end-to-end encryption and pairing proofs between apps and agent
 - `apps/agent` — runs on the Tally computer: read queries, prepare/post of entries, history (hash-chained SQLite),
   paired devices, authenticators and the permission policy (`security.sqlite`), the sealed channel
-- `apps/desktop` — desktop app (React; browser in dev): dashboard, connect, check Tally, activity, users,
-  permissions, devices
-- Planned: `apps/mobile` (Expo), Electron shell,
-  central Super Admin portal. See `docs/ARCHITECTURE.md`.
+- `apps/desktop` — desktop app (React; browser in dev): dashboard, connect, check Tally, reports,
+  approvals, import, activity, users, permissions, devices, account
+- `apps/desktop-shell` — Electron shell for Windows (serves `apps/desktop` from `app://desktop`,
+  forwards only `/api`), electron-builder installers, auto-update
+- `apps/mobile` — Expo app: sign in, pairing, Approval Centre, history, push, account deletion
+- `packaging/agent` — the agent's Windows service (WinSW) and installer (Inno Setup);
+  `scripts/build-agent.mjs` makes the single executable, `scripts/build-cloud.mjs` the cloud bundle
+- Operator portal: `apps/cloud/src/operator.ts` (`/operator`). Deployment: `docs/DEPLOY.md`.

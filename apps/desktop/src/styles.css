@@ -16,7 +16,7 @@
   --warning-fill: #fff4e5;
   --danger: #c00013;
   --danger-fill: #fdecee;
-  --font: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --font: "Inter Variable", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   color-scheme: light;
 }
 * {

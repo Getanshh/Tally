@@ -10,6 +10,7 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
+    "@fontsource-variable/inter": "5.2.8",
     "@tally-bridge/app-client": "workspace:*",
     "@tally-bridge/crypto": "workspace:*",
     "@tally-bridge/protocol": "workspace:*",

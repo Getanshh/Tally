@@ -255,4 +255,10 @@ Tally rather than guessed now.
 
 Phase 5 progress: **step 1 done** (licence states with a 7-day grace period enforced in the relay,
 operator portal, seats, banners in the desktop and mobile apps, deleting a company or an account
-from the apps).
+from the apps). **Step 2 done** (packaging: the agent's secrets sealed under a DPAPI-protected data
+key; the agent as one executable (Node SEA) installed as a Local Service Windows service through
+WinSW and an Inno Setup installer; the cloud as a Docker image, checked against PostgreSQL 16, with
+`/health` and `/metrics`; the Electron shell `apps/desktop-shell`, which serves the desktop app from
+`app://desktop`, forwards only `/api` to the cloud, runs the page sandboxed without Node and
+updates itself (NSIS) or through the Store (MSIX); CI builds all of it on Windows. See
+docs/DEPLOY.md and VERIFY P1–P6).
