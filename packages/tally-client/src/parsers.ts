@@ -3,7 +3,13 @@
  * Shapes observed on the real TallyPrime 6 TEST company (2026-12-02); see docs/VERIFY.md.
  */
 import { attrOf, asArray, findAll, isNode, textOf, type XmlNode, type XmlValue } from "./xml/parse";
-import { fromTallyDate, parseTallyAmount } from "./values";
+import {
+  fromTallyDate,
+  parseScaledDecimal,
+  parseTallyAmount,
+  parseTallyQuantity,
+  parseTallyRate,
+} from "./values";
 import { RESPONSE_ELEMENTS } from "./names";
 
 const txt = (node: XmlNode, tag: string): string => (textOf(node[tag]) ?? "").trim();
@@ -56,6 +62,10 @@ export interface LedgerRecord {
   closingBalancePaise: number;
   /** Bill-wise details on; null when the response didn't include the flag. */
   billWise: boolean | null;
+  /** Tax ledgers: e.g. "GST". */
+  taxType: string | null;
+  /** GST tax ledgers: "Central Tax", "State Tax", "Integrated Tax" (W13). */
+  gstDutyHead: string | null;
 }
 
 export function parseLedgers(root: XmlNode): LedgerRecord[] {
@@ -73,6 +83,8 @@ export function parseLedgers(root: XmlNode): LedgerRecord[] {
         priceLevel: clean(txt(n, "PRICELEVEL")) || null,
         closingBalancePaise: amount(n, "CLOSINGBALANCE"),
         billWise: txt(n, "ISBILLWISEON") ? yes(n, "ISBILLWISEON") : null,
+        taxType: clean(txt(n, "TAXTYPE")) || null,
+        gstDutyHead: clean(txt(n, "GSTDUTYHEAD")) || null,
       };
     })
     .filter((l) => l.name !== "");
@@ -167,6 +179,154 @@ export function parseStockItems(root: XmlNode): StockItemRecord[] {
     .filter((i) => i.name !== "");
 }
 
+/* ------------------------------------------------- stock item details */
+
+export interface GstRateEntry {
+  /** ISO date the rate applies from. */
+  from: string;
+  taxability: string | null;
+  /** IGST rate ×100 (5% → 500); null when the entry has no IGST rate. */
+  igstE2: number | null;
+}
+
+export interface DatedRate {
+  from: string;
+  /** Rupees ×10⁴ per unit. */
+  rateE4: number;
+  unit: string | null;
+}
+
+export interface PriceSlab {
+  /** Quantity ×10⁴ the slab starts at (inclusive); null = from zero. */
+  fromE4: number | null;
+  /** Quantity ×10⁴ the slab ends before (exclusive); null = no upper limit. */
+  belowE4: number | null;
+  rateE4: number;
+  unit: string | null;
+  /** Discount percent ×100 (2.5% → 250). */
+  discountE2: number;
+}
+
+export interface PriceListEntry {
+  priceLevel: string;
+  from: string;
+  slabs: PriceSlab[];
+}
+
+export interface StockItemDetailRecord {
+  name: string;
+  guid: string | null;
+  baseUnit: string | null;
+  batchWise: boolean;
+  gst: GstRateEntry[];
+  standardPrices: DatedRate[];
+  priceLists: PriceListEntry[];
+}
+
+const tryOr = <T>(f: () => T, fallback: T): T => {
+  try {
+    return f();
+  } catch {
+    return fallback;
+  }
+};
+
+/**
+ * Items with their dated GST rates, standard selling rates and price lists.
+ * VERIFY-ON-TALLY (W12): STANDARDPRICELIST / FULLPRICELIST / PRICELEVELLIST shapes.
+ */
+export function parseStockItemDetails(root: XmlNode): StockItemDetailRecord[] {
+  return findAll(root, RESPONSE_ELEMENTS.STOCK_ITEM)
+    .filter(isNode)
+    .map((n) => {
+      const gst: GstRateEntry[] = asArray(n["GSTDETAILS.LIST"])
+        .filter(isNode)
+        .map((g) => {
+          let igst: number | null = null;
+          for (const sw of asArray(g["STATEWISEDETAILS.LIST"]).filter(isNode))
+            for (const r of asArray(sw["RATEDETAILS.LIST"]).filter(isNode))
+              if (txt(r, "GSTRATEDUTYHEAD") === "IGST")
+                igst = tryOr(() => parseScaledDecimal(txt(r, "GSTRATE") || "0", 2), null);
+          return {
+            from: isoOrNull(txt(g, "APPLICABLEFROM")) ?? "1900-01-01",
+            taxability: clean(txt(g, "TAXABILITY")) || null,
+            igstE2: igst,
+          };
+        });
+      const standardPrices: DatedRate[] = asArray(n["STANDARDPRICELIST.LIST"])
+        .filter(isNode)
+        .flatMap((e) => {
+          const r = tryOr(() => parseTallyRate(txt(e, "RATE")), null);
+          return r ? [{ from: isoOrNull(txt(e, "DATE")) ?? "1900-01-01", rateE4: r.e4, unit: r.unit }] : [];
+        });
+      const priceLists: PriceListEntry[] = asArray(n["FULLPRICELIST.LIST"])
+        .filter(isNode)
+        .map((pl) => ({
+          priceLevel: clean(txt(pl, "PRICELEVEL")),
+          from: isoOrNull(txt(pl, "DATE")) ?? "1900-01-01",
+          slabs: asArray(pl["PRICELEVELLIST.LIST"])
+            .filter(isNode)
+            .flatMap((sl) => {
+              const r = tryOr(() => parseTallyRate(txt(sl, "RATE")), null);
+              if (!r) return [];
+              const q = (tag: string) =>
+                txt(sl, tag) ? tryOr(() => parseTallyQuantity(txt(sl, tag)).e4, null) : null;
+              return [
+                {
+                  fromE4: q("STARTINGFROM"),
+                  belowE4: q("ENDINGAT"),
+                  rateE4: r.e4,
+                  unit: r.unit,
+                  discountE2: tryOr(() => parseScaledDecimal(txt(sl, "DISCOUNT") || "0", 2), 0),
+                },
+              ];
+            }),
+        }))
+        .filter((pl) => pl.priceLevel !== "");
+      return {
+        name: nameOf(n),
+        guid: txt(n, "GUID") || null,
+        baseUnit: clean(txt(n, "BASEUNITS")) || null,
+        batchWise: yes(n, "ISBATCHWISEON"),
+        gst,
+        standardPrices,
+        priceLists,
+      };
+    })
+    .filter((i) => i.name !== "");
+}
+
+/* ------------------------------------------------------ godowns, company */
+
+export function parseGodowns(root: XmlNode): string[] {
+  return findAll(root, RESPONSE_ELEMENTS.GODOWN)
+    .filter(isNode)
+    .map(nameOf)
+    .filter((g) => g !== "");
+}
+
+export interface CompanyDetailsRecord {
+  name: string;
+  state: string | null;
+  gstin: string | null;
+  booksFrom: string | null;
+}
+
+export function parseCompanyDetails(root: XmlNode): CompanyDetailsRecord[] {
+  return findAll(root, RESPONSE_ELEMENTS.COMPANY)
+    .filter(isNode)
+    .map((n) => {
+      const reg = latest(n["GSTREGISTRATIONDETAILS.LIST"]);
+      return {
+        name: nameOf(n),
+        state: clean(txt(n, "STATENAME")) || (reg ? clean(txt(reg, "STATE")) : "") || null,
+        gstin: txt(n, "GSTIN") || txt(n, "GSTREGISTRATIONNUMBER") || (reg ? txt(reg, "GSTIN") : "") || null,
+        booksFrom: isoOrNull(txt(n, "BOOKSFROM")),
+      };
+    })
+    .filter((c) => c.name !== "");
+}
+
 /* --------------------------------------------------------- voucher index */
 
 export interface VoucherIndexRecord {
@@ -210,8 +370,12 @@ export interface VoucherItemLine {
   item: string;
   quantity: string | null;
   rate: string | null;
+  /** Signed paise as Tally stores it (positive = Credit, e.g. a sale). */
   amountPaise: number;
   godown: string | null;
+  /** Sales/purchase ledger of the line (its accounting allocation), if any. */
+  ledger: string | null;
+  discount: string | null;
 }
 
 export interface VoucherRecord extends VoucherIndexRecord {
@@ -241,12 +405,15 @@ export function parseVouchers(root: XmlNode): VoucherRecord[] {
       const itemLines: VoucherItemLine[] = itemNodes
         .map((e) => {
           const batch = asArray(e["BATCHALLOCATIONS.LIST"]).find(isNode);
+          const alloc = asArray(e["ACCOUNTINGALLOCATIONS.LIST"]).find(isNode);
           return {
             item: clean(txt(e, "STOCKITEMNAME")),
             quantity: clean(txt(e, "BILLEDQTY") || txt(e, "ACTUALQTY")) || null,
             rate: clean(txt(e, "RATE")) || null,
             amountPaise: amount(e, "AMOUNT"),
             godown: clean(txt(e, "GODOWNNAME") || (batch ? txt(batch, "GODOWNNAME") : "")) || null,
+            ledger: alloc ? clean(txt(alloc, "LEDGERNAME")) || null : null,
+            discount: clean(txt(e, "DISCOUNT")) || null,
           };
         })
         .filter((l) => l.item !== "");

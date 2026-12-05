@@ -5,6 +5,7 @@ import {
   HEALTH_COMPANY_FETCH,
   HEALTH_COMPUTE,
   OBJECT_TYPES,
+  PICK_BY_GUID,
   REPORTS,
   STATIC_VARS,
   VOUCHER_FILTERS,
@@ -71,10 +72,42 @@ export const requestCatalog = {
         "PRICELEVEL",
         "PARTYGSTIN",
         "ISBILLWISEON",
+        "TAXTYPE",
+        "GSTDUTYHEAD",
         "LEDGSTREGDETAILS.*",
       ],
     }),
   }),
+  /**
+   * Full details of a few stock items, picked by GUID (from the light list): dated GST rates,
+   * standard selling rates and price lists. Used to price an invoice. VERIFY-ON-TALLY (W12, W14).
+   */
+  stockItemDetails: (company: string, guids: readonly string[]): ExportRequest => {
+    if (guids.length === 0 || guids.length > 100)
+      throw new TallyInputError("Pick between 1 and 100 stock items.");
+    for (const g of guids)
+      if (!/^[A-Za-z0-9-]{1,80}$/.test(g)) throw new TallyInputError(`Unexpected GUID: ${g}`);
+    return {
+      type: ENVELOPE.TYPE_COLLECTION,
+      id: COLLECTIONS.STOCK_ITEM_DETAILS,
+      company,
+      tdl: buildCollectionTdl({
+        name: COLLECTIONS.STOCK_ITEM_DETAILS,
+        type: OBJECT_TYPES.STOCK_ITEM,
+        fetch: [
+          "NAME",
+          "GUID",
+          "BASEUNITS",
+          "ISBATCHWISEON",
+          "GSTDETAILS.*",
+          "STANDARDPRICELIST.*",
+          "FULLPRICELIST.*",
+        ],
+        filters: [PICK_BY_GUID.name],
+        formulas: { [PICK_BY_GUID.name]: PICK_BY_GUID.expr(guids) },
+      }),
+    };
+  },
   /** Stock items with just what searches need (agent use). */
   stockItemsLite: (company: string): ExportRequest => ({
     type: ENVELOPE.TYPE_COLLECTION,

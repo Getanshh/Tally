@@ -49,6 +49,17 @@ export const COLLECTIONS = {
   VOUCHER_INDEX: "TBVoucherIndex",
   LEDGERS_LITE: "TBLedgersLite",
   STOCK_ITEMS_LITE: "TBStockItemsLite",
+  /** Full details (GST history, standard rates, price lists) of a few items picked by GUID. */
+  STOCK_ITEM_DETAILS: "TBStockItemDetails",
+} as const;
+
+/**
+ * Pick masters by GUID. GUIDs are checked to contain only letters, digits and "-" first, so no
+ * TDL string quoting is involved (R10). VERIFY-ON-TALLY (W14).
+ */
+export const PICK_BY_GUID = {
+  name: "TBPickGuid",
+  expr: (guids: readonly string[]) => guids.map((g) => `$GUID = "${g}"`).join(" OR "),
 } as const;
 
 /** Tally object type names used in <TYPE> of inline collections. */
@@ -187,7 +198,38 @@ export const VOUCHER_TAGS = {
   BILL_ALLOCATION: "BILLALLOCATIONS.LIST",
   BILL_NAME: "NAME",
   BILL_TYPE: "BILLTYPE",
+  /* Invoices with items. VERIFY-ON-TALLY (W11). */
+  INVOICE_VIEW: "Invoice Voucher View",
+  INVOICE_LEDGER_ENTRY: "LEDGERENTRIES.LIST",
+  PARTYNAME: "PARTYNAME",
+  STATENAME: "STATENAME",
+  PLACEOFSUPPLY: "PLACEOFSUPPLY",
+  INVENTORY_ENTRY: "ALLINVENTORYENTRIES.LIST",
+  STOCKITEMNAME: "STOCKITEMNAME",
+  RATE: "RATE",
+  DISCOUNT: "DISCOUNT",
+  ACTUALQTY: "ACTUALQTY",
+  BILLEDQTY: "BILLEDQTY",
+  BATCH_ALLOCATION: "BATCHALLOCATIONS.LIST",
+  GODOWNNAME: "GODOWNNAME",
+  BATCHNAME: "BATCHNAME",
+  /** Batch name Tally uses for items that don't track batches. */
+  PRIMARY_BATCH: "Primary Batch",
+  ACCOUNTING_ALLOCATION: "ACCOUNTINGALLOCATIONS.LIST",
 } as const;
+
+/**
+ * GST duty heads on tax ledgers (Duties & Taxes, TAXTYPE "GST"). TallyPrime writes the long
+ * names; older releases the short ones. VERIFY-ON-TALLY (W13).
+ */
+export const GST_TAX_TYPE = "GST";
+export const GST_DUTY_HEADS = {
+  central: ["Central Tax", "CGST"],
+  state: ["State Tax", "SGST", "SGST/UTGST", "UT Tax"],
+  integrated: ["Integrated Tax", "IGST"],
+} as const;
+/** GST taxability values on stock items that mean "no GST". VERIFY-ON-TALLY (W12). */
+export const NON_TAXABLE = ["Exempt", "Nil Rated", "Non-GST"] as const;
 
 /** Tally's bill types in BILLALLOCATIONS. VERIFY-ON-TALLY (W2). */
 export const BILL_TYPES = {

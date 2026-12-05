@@ -113,3 +113,45 @@ export function parseTallyAmount(raw: string): number {
 export function formatPaise(paise: number): string {
   return formatScaledDecimal(paise, 2);
 }
+
+/* ------------------------------------------------------ quantities, rates */
+
+/** Quantities and rates are kept as integers with 4 decimals (×10⁴): no floating point. */
+export const QTY_SCALE = 4;
+export const RATE_SCALE = 4;
+
+/** "10 UNIT", " 850.5000 KGS", "-8 UNIT" → { e4: 100000, unit: "UNIT" }. VERIFY-ON-TALLY (W11). */
+export function parseTallyQuantity(raw: string): { e4: number; unit: string | null } {
+  const m = /^\s*([+-]?[\d,]*\.?\d*)\s*(.*?)\s*$/.exec(raw);
+  if (!m || !/\d/.test(m[1]!)) throw new TallyInputError(`Not a Tally quantity: "${raw}"`);
+  return { e4: parseScaledDecimal(m[1]!, QTY_SCALE), unit: m[2] ? m[2] : null };
+}
+
+/** "100.00/UNIT" or "12.5/KGS" → { e4: 1000000, unit: "UNIT" } (rupees ×10⁴ per unit). */
+export function parseTallyRate(raw: string): { e4: number; unit: string | null } {
+  const [num, ...rest] = raw.split("/");
+  const n = (num ?? "").replace(/[₹\s]|Rs\.?/gi, "");
+  if (!/\d/.test(n)) throw new TallyInputError(`Not a Tally rate: "${raw}"`);
+  const unit = rest.join("/").trim();
+  return { e4: parseScaledDecimal(n, RATE_SCALE), unit: unit || null };
+}
+
+/** Trailing zeros past `min` decimals dropped: (1234500, 4, 2) → "123.45". */
+function trimScaled(value: number, scale: number, min: number): string {
+  const s = formatScaledDecimal(value, scale);
+  if (scale === 0) return s;
+  const [i, f = ""] = s.split(".");
+  let frac = f;
+  while (frac.length > min && frac.endsWith("0")) frac = frac.slice(0, -1);
+  return frac ? `${i}.${frac}` : i!;
+}
+
+/** (100000, "UNIT") → "10 UNIT". */
+export function formatTallyQuantity(e4: number, unit: string): string {
+  return `${trimScaled(e4, QTY_SCALE, 0)} ${unit}`;
+}
+
+/** (1000000, "UNIT") → "100.00/UNIT". */
+export function formatTallyRate(e4: number, unit: string): string {
+  return `${trimScaled(e4, RATE_SCALE, 2)}/${unit}`;
+}
