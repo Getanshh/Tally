@@ -180,6 +180,12 @@ export const VOUCHER_TAGS = {
   ATTR_ACTION: "ACTION",
   ATTR_OBJVIEW: "OBJVIEW",
   ACTION_CREATE: "Create",
+  /* Changes to an existing voucher (Phase 3), picked by its GUID. VERIFY-ON-TALLY (W25). */
+  ATTR_REMOTEID: "REMOTEID",
+  ACTION_ALTER: "Alter",
+  ACTION_CANCEL: "Cancel",
+  ACTION_DELETE: "Delete",
+  VOUCHERNUMBER: "VOUCHERNUMBER",
   ACCOUNTING_VIEW: "Accounting Voucher View",
   DATE: "DATE",
   EFFECTIVEDATE: "EFFECTIVEDATE",
@@ -257,6 +263,8 @@ export const LEDGER_TAGS = {
   ATTR_NAME: "NAME",
   ATTR_ACTION: "ACTION",
   ACTION_CREATE: "Create",
+  /** Change an existing ledger, picked by NAME. VERIFY-ON-TALLY (W27). */
+  ACTION_ALTER: "Alter",
   NAME_LIST: "NAME.LIST",
   NAME: "NAME",
   PARENT: "PARENT",

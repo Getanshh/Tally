@@ -326,6 +326,58 @@ describe("entries through the Claude connector", () => {
     await bina.close();
   });
 
+  it("changes to vouchers already in Tally go through the agent and always need approval", async () => {
+    const p = await ketan.callTool({ name: "prepare_voucher", arguments: receiptArgs });
+    const first = body(p);
+    expect(first.status, textOf(p)).toBe("ready");
+    const posted = await ketan.callTool({
+      name: "post_entry",
+      arguments: { preview_id: first.previewId, preview_hash: first.previewHash },
+    });
+    const number = String(body(posted).voucherNumber);
+
+    const cancel = await ketan.callTool({
+      name: "prepare_voucher_change",
+      arguments: {
+        action: "cancel",
+        voucher_type: "Receipt",
+        voucher_number: number,
+        date: "2026-06-15",
+        reason: "Entered twice",
+      },
+    });
+    expect(body(cancel), textOf(cancel)).toMatchObject({
+      status: "ready",
+      level: "approval",
+      preview: { what: "Cancel a voucher" },
+    });
+    const fix = await ketan.callTool({
+      name: "prepare_voucher",
+      arguments: {
+        ...receiptArgs,
+        replaces: {
+          voucher_type: "Receipt",
+          voucher_number: number,
+          date: "2026-06-15",
+          reason: "Wrong cheque no.",
+        },
+        narration: "Cheque 4412",
+      },
+    });
+    expect(body(fix), textOf(fix)).toMatchObject({
+      status: "ready",
+      level: "approval",
+      preview: { what: "Change a voucher", correctedTo: { narration: "Cheque 4412" } },
+    });
+    // Nobody but the requester can approve in this company yet, so it can't even be sent.
+    const sent = await ketan.callTool({
+      name: "post_entry",
+      arguments: { preview_id: body(cancel).previewId, preview_hash: body(cancel).previewHash },
+    });
+    expect(sent.isError).toBe(true);
+    expect(textOf(sent)).toContain("can approve");
+  });
+
   it("creates a new party after confirmation; a near-duplicate is refused", async () => {
     const p = await ketan.callTool({
       name: "prepare_party",

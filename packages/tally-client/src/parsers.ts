@@ -66,6 +66,10 @@ export interface LedgerRecord {
   taxType: string | null;
   /** GST tax ledgers: "Central Tax", "State Tax", "Integrated Tax" (W13). */
   gstDutyHead: string | null;
+  /** Changes on every alteration; a change request is refused if it moved (rule 4). */
+  alterId: string | null;
+  /** Latest GST registration type, e.g. "Regular" or "Unregistered". */
+  gstRegistrationType: string | null;
 }
 
 export function parseLedgers(root: XmlNode): LedgerRecord[] {
@@ -85,6 +89,8 @@ export function parseLedgers(root: XmlNode): LedgerRecord[] {
         billWise: txt(n, "ISBILLWISEON") ? yes(n, "ISBILLWISEON") : null,
         taxType: clean(txt(n, "TAXTYPE")) || null,
         gstDutyHead: clean(txt(n, "GSTDUTYHEAD")) || null,
+        alterId: txt(n, "ALTERID").trim() || null,
+        gstRegistrationType: (reg ? clean(txt(reg, "GSTREGISTRATIONTYPE")) : "") || null,
       };
     })
     .filter((l) => l.name !== "");
@@ -348,6 +354,8 @@ export interface VoucherIndexRecord {
   optional: boolean;
   cancelled: boolean;
   guid: string | null;
+  /** Changes on every alteration (rule 4). */
+  alterId: string | null;
 }
 
 export function parseVoucherIndex(root: XmlNode): VoucherIndexRecord[] {
@@ -364,6 +372,7 @@ export function parseVoucherIndex(root: XmlNode): VoucherIndexRecord[] {
       optional: yes(n, "ISOPTIONAL"),
       cancelled: yes(n, "ISCANCELLED"),
       guid: txt(n, "GUID") || null,
+      alterId: txt(n, "ALTERID").trim() || null,
     }));
 }
 

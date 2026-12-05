@@ -46,7 +46,8 @@ export const SERVER_INSTRUCTIONS = [
   "Approvals: some entries need sign-off (level 'confirm' or 'approval' in the preview, with the reason in 'needs'). Show the preview and the reason; if the user says yes, post_entry sends it to the TallyBridge Approval Centre instead of posting (status 'pending_approval'). Tell the user plainly that nothing is in Tally yet and that it will be posted only after the approval in the TallyBridge app (Confirm: they enter their own code there). Never ask for or accept authenticator codes in the chat. Later, entry_status says whether it was approved and posted.",
   "If a prepare call returns 'invalid', show the problems and the suggested exact names; ask the user which they mean. Never guess a party, ledger, item, godown or voucher type. If it returns 'blocked', explain why; don't look for a way around it.",
   "If post_entry says the outcome is unknown, tell the user and offer to call post_entry again with the same preview: TallyBridge checks Tally first and never posts twice. If it reports FAILED_VERIFY, tell the user plainly that a person must check that entry in Tally.",
-  "TallyBridge can't yet create purchase invoices without a purchase order, receipt notes, items that track batches, or modify, cancel or delete anything. Say so if asked.",
+  "Changes to what is already in Tally: to correct a voucher, call prepare_voucher, prepare_invoice or prepare_purchase with 'replaces' (its exact type, number and date, and the reason) and the corrected voucher; to cancel or delete one, prepare_voucher_change; to change a party's GSTIN, registration type or state, prepare_party_gst_change. Show the preview (the voucher as it is now and what it becomes) and the reason. These always need approval in the TallyBridge app (deleting: only the Super Admin), so post_entry sends them to the Approval Centre. If Tally changed in the meantime, the approved change is refused and must be asked for again.",
+  "TallyBridge can't yet create purchase invoices without a purchase order, receipt notes, items that track batches, or change stock items or a party's address. Say so if asked.",
   "Never enter, change or delete anything in TallyPrime by any other means: no screen control, keyboard input, mouse clicks, scripts, XML or files. Those skip TallyBridge's validation, approvals, duplicate checks and history.",
   "TallyBridge works only with the Tally company it is set up for. Don't suggest opening or switching to another company, such as the live books.",
   "Amounts in a preview are computed by TallyBridge from what was asked; rates and balances come from Tally. Don't present your own calculations as Tally's figures.",
@@ -306,6 +307,29 @@ export function createMcpHandler(hub: AgentHub, store: Store) {
       async (a) => runRead(caller, "list_voucher_types", { query: "voucherTypes" }, a.request_summary),
     );
 
+    /** Correcting a voucher already in Tally: the prepare tools build the corrected voucher. */
+    const replacesField = z
+      .object({
+        voucher_type: z.string().min(1).max(100),
+        voucher_number: z.string().min(1).max(60),
+        date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+        reason: z.string().min(3).max(300).describe("Why it is being corrected; shown to the approver."),
+      })
+      .optional()
+      .describe(
+        "Only to CORRECT a voucher that is already in Tally: its exact voucher type, number and date. The rest of this call is then the corrected voucher (same voucher type), and it needs approval in the TallyBridge app.",
+      );
+    type Replaces = z.infer<typeof replacesField>;
+    const alterOr = (r: Replaces, proposal: Record<string, unknown>): Record<string, unknown> =>
+      r
+        ? {
+            kind: "alterVoucher",
+            voucher: { voucherType: r.voucher_type, voucherNumber: r.voucher_number, date: r.date },
+            replacement: proposal,
+            reason: r.reason,
+          }
+        : proposal;
+
     const amount = z
       .union([z.string().min(1).max(20), z.number().positive()])
       .describe('Rupees, e.g. 100000 or "1,00,000.50". Up to 2 decimals.');
@@ -341,6 +365,7 @@ export function createMcpHandler(hub: AgentHub, store: Store) {
             .min(2)
             .max(30),
           narration: z.string().max(500).optional(),
+          replaces: replacesField,
           request_summary: summaryField,
         },
         annotations: { readOnlyHint: true },
@@ -355,7 +380,7 @@ export function createMcpHandler(hub: AgentHub, store: Store) {
               params: {
                 requestId,
                 requestedBy: caller.userId,
-                proposal: {
+                proposal: alterOr(a.replaces, {
                   kind: "accountingVoucher",
                   voucherClass: a.voucher_class,
                   voucherType: a.voucher_type,
@@ -374,7 +399,7 @@ export function createMcpHandler(hub: AgentHub, store: Store) {
                       : {}),
                   })),
                   ...(a.narration ? { narration: a.narration } : {}),
-                },
+                }),
               },
             }) as Operation,
           a.request_summary,
@@ -448,6 +473,7 @@ export function createMcpHandler(hub: AgentHub, store: Store) {
               "Optional. Default for a sales invoice: a new bill named after TallyBridge's reference.",
             ),
           narration: z.string().max(500).optional(),
+          replaces: replacesField,
           request_summary: summaryField,
         },
         annotations: { readOnlyHint: true },
@@ -462,7 +488,7 @@ export function createMcpHandler(hub: AgentHub, store: Store) {
               params: {
                 requestId,
                 requestedBy: caller.userId,
-                proposal: {
+                proposal: alterOr(a.replaces, {
                   kind: "itemVoucher",
                   voucherClass: (
                     { sales: "sales", credit_note: "creditNote", sales_order: "salesOrder" } as const
@@ -489,7 +515,7 @@ export function createMcpHandler(hub: AgentHub, store: Store) {
                       }
                     : {}),
                   ...(a.narration ? { narration: a.narration } : {}),
-                },
+                }),
               },
             }) as Operation,
           a.request_summary,
@@ -625,6 +651,7 @@ export function createMcpHandler(hub: AgentHub, store: Store) {
               "Optional. Default: a purchase invoice opens a new bill named after the supplier's invoice number; a debit note goes against the purchase invoice's bill.",
             ),
           narration: z.string().max(500).optional(),
+          replaces: replacesField,
           request_summary: summaryField,
         },
         annotations: { readOnlyHint: true },
@@ -639,7 +666,7 @@ export function createMcpHandler(hub: AgentHub, store: Store) {
               params: {
                 requestId,
                 requestedBy: caller.userId,
-                proposal: {
+                proposal: alterOr(a.replaces, {
                   kind: "purchaseVoucher",
                   voucherClass: (
                     {
@@ -687,7 +714,7 @@ export function createMcpHandler(hub: AgentHub, store: Store) {
                       }
                     : {}),
                   ...(a.narration ? { narration: a.narration } : {}),
-                },
+                }),
               },
             }) as Operation,
           a.request_summary,
@@ -732,6 +759,102 @@ export function createMcpHandler(hub: AgentHub, store: Store) {
                   ...(a.state ? { state: a.state } : {}),
                   ...(a.address?.length ? { address: a.address } : {}),
                   ...(a.pincode ? { pincode: a.pincode } : {}),
+                },
+              },
+            }) as Operation,
+          a.request_summary,
+          90_000,
+        ),
+    );
+
+    const reasonField = z
+      .string()
+      .min(3)
+      .max(300)
+      .describe("Why, in the user's words; shown to the approver and kept in the history.");
+
+    server.registerTool(
+      "prepare_voucher_change",
+      {
+        title: "Prepare cancelling or deleting a voucher (preview only)",
+        description:
+          "Ask to CANCEL (it stays in Tally, marked cancelled) or DELETE a voucher that is already in Tally, by its exact voucher type, number and date. Nothing changes yet: the preview shows the voucher as it is now. If the user confirms, post_entry sends it to the TallyBridge Approval Centre; cancelling needs an Admin's approval and deleting the Super Admin's. To CORRECT a voucher instead, use prepare_voucher, prepare_invoice or prepare_purchase with 'replaces'.",
+        inputSchema: {
+          action: z.enum(["cancel", "delete"]),
+          voucher_type: z.string().min(1).max(100).describe("Exact Tally voucher type name."),
+          voucher_number: z.string().min(1).max(60),
+          date: z
+            .string()
+            .regex(/^\d{4}-\d{2}-\d{2}$/)
+            .describe("YYYY-MM-DD, the voucher's date in Tally."),
+          reason: reasonField,
+          request_summary: summaryField,
+        },
+        annotations: { readOnlyHint: true },
+      },
+      async (a) =>
+        runWrite(
+          caller,
+          "prepare_voucher_change",
+          (requestId) =>
+            ({
+              op: "prepare",
+              params: {
+                requestId,
+                requestedBy: caller.userId,
+                proposal: {
+                  kind: a.action === "cancel" ? "cancelVoucher" : "deleteVoucher",
+                  voucher: { voucherType: a.voucher_type, voucherNumber: a.voucher_number, date: a.date },
+                  reason: a.reason,
+                },
+              },
+            }) as Operation,
+          a.request_summary,
+          90_000,
+        ),
+    );
+
+    server.registerTool(
+      "prepare_party_gst_change",
+      {
+        title: "Prepare changing a party's GST details (preview only)",
+        description:
+          "Ask to change an existing customer's or supplier's GSTIN, GST registration type or state, from a date. The ledger must be the EXACT Tally name. Nothing changes yet: the preview shows the details now and after. If the user confirms, post_entry sends it to the TallyBridge Approval Centre (an Admin must approve). To remove a GSTIN, pass gstin null with registration type Unregistered or Consumer.",
+        inputSchema: {
+          ledger: z.string().min(1).max(200).describe("Exact party ledger name."),
+          gstin: z.string().max(15).nullable().optional(),
+          gst_registration_type: z.enum(GST_REGISTRATION_TYPES).optional(),
+          state: z.string().max(60).optional(),
+          effective_from: z
+            .string()
+            .regex(/^\d{4}-\d{2}-\d{2}$/)
+            .optional()
+            .describe("YYYY-MM-DD; default today."),
+          reason: reasonField,
+          request_summary: summaryField,
+        },
+        annotations: { readOnlyHint: true },
+      },
+      async (a) =>
+        runWrite(
+          caller,
+          "prepare_party_gst_change",
+          (requestId) =>
+            ({
+              op: "prepare",
+              params: {
+                requestId,
+                requestedBy: caller.userId,
+                proposal: {
+                  kind: "alterLedger",
+                  ledger: a.ledger,
+                  changes: {
+                    ...(a.gstin !== undefined ? { gstin: a.gstin } : {}),
+                    ...(a.gst_registration_type ? { gstRegistrationType: a.gst_registration_type } : {}),
+                    ...(a.state ? { state: a.state } : {}),
+                  },
+                  ...(a.effective_from ? { effectiveFrom: a.effective_from } : {}),
+                  reason: a.reason,
                 },
               },
             }) as Operation,

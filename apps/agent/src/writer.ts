@@ -1,8 +1,9 @@
 /**
- * Writes to Tally, Phase 2: ledger vouchers (receipt, payment, contra, journal), vouchers with
- * items (sales invoice, credit note, sales order; purchase order, purchase invoice against a PO,
- * debit note) and new parties, at level Direct:
- * prepare → the user confirms the preview in Claude → post.
+ * Writes to Tally: ledger vouchers (receipt, payment, contra, journal), vouchers with items (sales
+ * invoice, credit note, sales order; purchase order, purchase invoice against a PO, debit note),
+ * new parties, and (Phase 3) changes to what is already there: alter, cancel or delete a voucher,
+ * change a party's GST details. prepare → the user confirms the preview in Claude → post (Direct),
+ * or → the Approval Centre (Confirm / Approval), where it is posted once signed off with codes.
  *
  * Everything is decided HERE, on the Tally computer (safety rule 1): masters are matched exactly
  * (rule 3), amounts are our own (rule 2), the local write policy applies (rule 5), every entry
@@ -13,6 +14,13 @@ import { createHash, randomBytes } from "node:crypto";
 import {
   checkAccountingVoucher,
   checkItemVoucher,
+  checkLedgerChange,
+  checkVoucherChange,
+  type ChangeOperation,
+  type LedgerChange,
+  type LedgerImage,
+  type VoucherChange,
+  type VoucherImage,
   checkNewParty,
   checkPurchaseVoucher,
   decideWrite,
@@ -35,15 +43,25 @@ import {
 import {
   type Poster,
   compareItemVoucher,
+  compareLedgerChange,
   compareParty,
   compareVoucher,
+  compareVoucherChange,
   itemVoucherImportXml,
+  ledgerChangeXml,
   partyImportXml,
+  voucherChangeXml,
   voucherImportXml,
   type Mismatch,
 } from "@tally-bridge/poster";
 import type { AgentPolicy, PostParams, PrepareParams, Proposal } from "@tally-bridge/protocol";
-import { TallyTimeoutError, TallyUnreachableError, type ImportResult } from "@tally-bridge/tally-client";
+import {
+  TallyTimeoutError,
+  TallyUnreachableError,
+  type ImportResult,
+  type LedgerRecord,
+  type VoucherRecord,
+} from "@tally-bridge/tally-client";
 import type { ApprovalRow, EntryRow, EntryStore } from "./entries";
 import type { TallyService } from "./tally-service";
 
@@ -61,7 +79,94 @@ export type WriteOutcome =
   | { ok: true; data: Record<string, unknown>; detail: Record<string, unknown> }
   | { ok: false; code: WriteErrorCode; message: string; detail: Record<string, unknown> };
 
-type Normalized = AccountingVoucher | ItemVoucher | NewParty;
+type Normalized = AccountingVoucher | ItemVoucher | NewParty | VoucherChange | LedgerChange;
+type NewEntry = AccountingVoucher | ItemVoucher;
+const isChange = (n: Normalized): n is VoucherChange | LedgerChange =>
+  n.kind === "voucherChange" || n.kind === "ledgerChange";
+/** Amount used for caps and the two-approver threshold; null for ledgers. */
+const amountOf = (n: Normalized): number | null =>
+  n.kind === "party" || n.kind === "ledgerChange"
+    ? null
+    : n.kind === "voucherChange"
+      ? n.amountPaise
+      : n.totalPaise;
+
+/** The before image of a voucher: only what Tally holds, in a stable shape (it is hashed). */
+export function voucherImage(v: VoucherRecord): VoucherImage {
+  return {
+    guid: v.guid,
+    alterId: v.alterId,
+    voucherType: v.voucherType,
+    voucherNumber: v.voucherNumber,
+    date: v.date ?? "",
+    party: v.party ?? null,
+    reference: v.reference ?? null,
+    narration: v.narration ?? null,
+    cancelled: v.cancelled,
+    optional: v.optional,
+    totalPaise: v.totalPaise,
+    ledgerLines: v.ledgerLines.map((l) => ({
+      ledger: l.ledger,
+      amountPaise: l.amountPaise,
+      isPartyLedger: l.isPartyLedger,
+    })),
+    itemLines: v.itemLines.map((l) => ({
+      item: l.item,
+      quantity: l.quantity,
+      rate: l.rate,
+      amountPaise: l.amountPaise,
+      godown: l.godown,
+      ledger: l.ledger,
+      discount: l.discount,
+      orderNo: l.orderNo,
+    })),
+  };
+}
+
+const ledgerImage = (l: LedgerRecord): LedgerImage => ({
+  name: l.name,
+  guid: l.guid,
+  alterId: l.alterId,
+  group: l.group,
+  gstin: l.gstin,
+  state: l.state,
+  registrationType: l.gstRegistrationType,
+});
+
+const ACTION_WORDS = {
+  alter: { what: "Change a voucher", verb: "change", done: "was changed in Tally and checked line by line" },
+  cancel: { what: "Cancel a voucher", verb: "cancel", done: "is cancelled in Tally (checked)" },
+  delete: {
+    what: "Delete a voucher",
+    verb: "delete",
+    done: "was deleted from Tally (checked). The full voucher is kept in TallyBridge's history",
+  },
+} as const;
+
+function imagePreview(v: VoucherImage) {
+  return {
+    party: v.party,
+    total: formatRupees(v.totalPaise),
+    lines: v.ledgerLines.map((l) => ({
+      ledger: l.ledger,
+      side: l.amountPaise < 0 ? "Dr" : "Cr",
+      amount: formatRupees(Math.abs(l.amountPaise)),
+    })),
+    ...(v.itemLines.length
+      ? {
+          items: v.itemLines.map((l) => ({
+            item: l.item,
+            quantity: l.quantity,
+            rate: l.rate,
+            amount: formatRupees(Math.abs(l.amountPaise)),
+          })),
+        }
+      : {}),
+    reference: v.reference,
+    narration: v.narration,
+    ...(v.cancelled ? { cancelled: true } : {}),
+  };
+}
 
 const PREVIEW_MINUTES = 15;
 /** A request waiting in the Approval Centre lapses after this long. */
@@ -118,7 +223,27 @@ const billText = (b: NonNullable<ItemVoucher["billRef"]>): string =>
     : `${{ against: "Against", new: "New Ref", advance: "Advance" }[b.type]} ${b.name}`;
 
 /** What Claude shows the user before they say yes. */
-function previewOf(n: Normalized, reference: string) {
+function previewOf(n: Normalized, reference: string): Record<string, unknown> {
+  if (n.kind === "voucherChange") {
+    return {
+      what: ACTION_WORDS[n.action].what,
+      voucher: `${n.voucherType} no. ${n.voucherNumber} of ${n.date}`,
+      reason: n.reason,
+      nowInTally: imagePreview(n.before),
+      ...(n.replacement ? { correctedTo: previewOf(n.replacement, reference) } : {}),
+      reference,
+    };
+  }
+  if (n.kind === "ledgerChange") {
+    return {
+      what: "Change a party's GST details",
+      party: n.ledger,
+      from: n.effectiveFrom,
+      now: { gstin: n.before.gstin, gstRegistrationType: n.before.registrationType, state: n.before.state },
+      after: { gstin: n.after.gstin, gstRegistrationType: n.after.registrationType, state: n.after.state },
+      reason: n.reason,
+    };
+  }
   if (n.kind === "party") {
     return {
       what: "New party ledger",
@@ -196,6 +321,20 @@ function previewOf(n: Normalized, reference: string) {
 }
 
 function sentence(n: Normalized): string {
+  if (n.kind === "voucherChange")
+    return `${ACTION_WORDS[n.action].verb} ${n.voucherType} no. ${n.voucherNumber} of ${n.date} (${formatRupees(
+      n.before.totalPaise,
+    )}${n.before.party ? ` — ${n.before.party}` : ""})${n.replacement ? ` to: ${sentence(n.replacement)}` : ""}; reason: ${n.reason}`;
+  if (n.kind === "ledgerChange") {
+    const diff = (["gstin", "registrationType", "state"] as const)
+      .filter((k) => (n.before[k] ?? null) !== (n.after[k] ?? null))
+      .map(
+        (k) =>
+          `${k === "registrationType" ? "GST registration" : k === "gstin" ? "GSTIN" : "state"} ${n.before[k] ?? "(none)"} → ${n.after[k] ?? "(none)"}`,
+      )
+      .join(", ");
+    return `change the GST details of "${n.ledger}" from ${n.effectiveFrom}: ${diff}; reason: ${n.reason}`;
+  }
   if (n.kind === "itemVoucher") return itemVoucherSentence(n);
   if (n.kind === "party")
     return `new party "${n.name}" under ${n.group} (${n.state}${n.gstin ? `, GSTIN ${n.gstin}` : ""})`;
@@ -242,10 +381,31 @@ export class Writer {
     company: string,
     reference: string,
     fresh: boolean,
+    /** GUID of the voucher a replacement is for (it doesn't count against itself). */
+    replacing: string | null = null,
   ): Promise<Checked<Normalized>> {
     const m = await this.tally.masters(company, { fresh });
     const opts = { educational: this.tally.educational, today: today() };
     switch (p.kind) {
+      case "cancelVoucher":
+      case "deleteVoucher":
+      case "alterVoucher": {
+        // The voucher as it is in Tally right now: its ALTERID and lines are part of the request.
+        const day = (await this.tally.vouchersOfDay(company, p.voucher.date)).map(voucherImage);
+        let replacement: Checked<NewEntry> | null = null;
+        if (p.kind === "alterVoucher") {
+          const target = day.filter(
+            (v) => v.voucherType === p.voucher.voucherType && v.voucherNumber === p.voucher.voucherNumber,
+          );
+          const r = await this.check(p.replacement, company, reference, fresh, target[0]?.guid ?? null);
+          replacement = r as Checked<NewEntry>;
+        }
+        return checkVoucherChange(p, day, m, replacement);
+      }
+      case "alterLedger": {
+        const l = await this.tally.ledgerFresh(company, p.ledger);
+        return checkLedgerChange(p, m, l ? ledgerImage(l) : null, opts);
+      }
       case "party":
         return checkNewParty(p, m);
       case "accountingVoucher":
@@ -266,7 +426,7 @@ export class Writer {
           { fresh: false },
         );
         // The PO, its invoiced quantities and the original purchase are always read now.
-        const { links, warnings } = await this.tally.purchaseLinks(company, p, m, opts.today);
+        const { links, warnings } = await this.tally.purchaseLinks(company, p, m, opts.today, replacing);
         const r = checkPurchaseVoucher(p, m, im, links, { ...opts, reference });
         return { ...r, warnings: [...warnings, ...r.warnings] };
       }
@@ -277,6 +437,19 @@ export class Writer {
     const policy = this.policy();
     if (n.kind === "party")
       return decideWrite(this.local, { kind: "party", company: n.company, userId }, policy);
+    if (n.kind === "voucherChange" || n.kind === "ledgerChange")
+      return decideWrite(
+        this.local,
+        {
+          kind: "change",
+          operation: (n.kind === "ledgerChange" ? "alter:ledger" : `${n.action}:voucher`) as ChangeOperation,
+          company: n.company,
+          voucherType: n.kind === "voucherChange" ? n.voucherType : null,
+          amountPaise: n.kind === "voucherChange" ? n.amountPaise : 0,
+          userId,
+        },
+        policy,
+      );
     return n.kind === "itemVoucher"
       ? decideWrite(
           this.local,
@@ -354,7 +527,7 @@ export class Writer {
       normalized: n,
       hash,
       reference: ref,
-      amountPaise: n.kind === "party" ? null : n.totalPaise,
+      amountPaise: amountOf(n),
       expiresAt,
     });
     const signOff = decision.level !== "direct";
@@ -380,7 +553,9 @@ export class Writer {
         previewId,
         reference: ref,
         hash,
-        amountPaise: n.kind === "party" ? null : n.totalPaise,
+        amountPaise: amountOf(n),
+        // Rule 4: the full record as it was before the change.
+        ...(isChange(n) ? { before: n.before } : {}),
       },
     };
   }
@@ -496,8 +671,12 @@ export class Writer {
       return { ok: false, code, message, detail: { ...detail, ...extra } };
     };
 
-    // 1. Is it already in Tally? (a retry after a timeout must never post twice)
-    const existing = await this.findInTally(stored, entry.reference);
+    // 1. Is it already in Tally? (a retry after a timeout must never post twice). A change is
+    //    looked for only after a timeout: otherwise someone else's identical change isn't ours.
+    const existing =
+      isChange(stored) && previous !== "unknown"
+        ? ({ found: false } as const)
+        : await this.findInTally(stored, entry.reference);
     if (existing.found) {
       return this.finish(
         entry,
@@ -539,7 +718,9 @@ export class Writer {
     if (entryHash(checked.value, entry.reference) !== entry.hash)
       return refuse(
         "RECORD_CHANGED",
-        "Tally changed since the preview, so the entry would differ. Prepare it again.",
+        isChange(stored)
+          ? `The ${stored.kind === "ledgerChange" ? "ledger" : "voucher"} was changed in Tally after this was requested (its ALTERID or contents differ), so nothing was done. Ask for the change again.`
+          : "Tally changed since the preview, so the entry would differ. Prepare it again.",
         {
           outcome: "HASH_CHANGED",
         },
@@ -547,11 +728,15 @@ export class Writer {
 
     // 4. Post. Never retried; a timeout leaves it "unknown".
     const xml =
-      stored.kind === "party"
-        ? partyImportXml(stored)
-        : stored.kind === "itemVoucher"
-          ? itemVoucherImportXml(stored, entry.reference)
-          : voucherImportXml(stored, entry.reference);
+      stored.kind === "voucherChange"
+        ? voucherChangeXml(stored, entry.reference)
+        : stored.kind === "ledgerChange"
+          ? ledgerChangeXml(stored)
+          : stored.kind === "party"
+            ? partyImportXml(stored)
+            : stored.kind === "itemVoucher"
+              ? itemVoucherImportXml(stored, entry.reference)
+              : voucherImportXml(stored, entry.reference);
     let result: ImportResult;
     let raw: string;
     try {
@@ -569,7 +754,12 @@ export class Writer {
       }
       throw err;
     }
-    if (!result.ok || result.created < 1) {
+    // VERIFY-ON-TALLY (W25, W26): which counter Tally raises for an alter, cancel or delete; the
+    // read-back below is what decides.
+    const applied = isChange(stored)
+      ? result.created + result.altered + result.deleted + result.cancelled
+      : result.created;
+    if (!result.ok || applied < 1) {
       const why = result.lineErrors.join("; ") || `created ${result.created}, errors ${result.errors}`;
       this.entries.setStatus(entry.previewId, "failed", { error: why });
       return {
@@ -587,10 +777,14 @@ export class Writer {
     }
 
     // 5. Read back and compare.
-    const back = await this.findInTally(stored, entry.reference);
+    const back = await this.findInTally(stored, entry.reference, true);
     const mismatches = back.found
       ? back.mismatches
-      : [{ field: "readBack", expected: "the new entry", actual: "not found in Tally" }];
+      : [
+          isChange(stored)
+            ? { field: "readBack", expected: "the change", actual: "not seen in Tally" }
+            : { field: "readBack", expected: "the new entry", actual: "not found in Tally" },
+        ];
     return this.finish(
       entry,
       stored,
@@ -606,7 +800,35 @@ export class Writer {
   private async findInTally(
     n: Normalized,
     reference: string,
+    afterPost = false,
   ): Promise<{ found: false } | { found: true; mismatches: Mismatch[]; voucherNumber: string | null }> {
+    if (n.kind === "voucherChange") {
+      const byRef =
+        n.action === "alter"
+          ? await this.tally.vouchersWithReference(n.company, n.replacement!.date, reference)
+          : [];
+      const same =
+        n.action === "alter"
+          ? null
+          : ((await this.tally.vouchersOfDay(n.company, n.date)).find((v) => v.guid === n.guid) ?? null);
+      const mismatches = compareVoucherChange(n, reference, same, byRef);
+      return mismatches === null
+        ? { found: false }
+        : { found: true, mismatches, voucherNumber: n.voucherNumber };
+    }
+    if (n.kind === "ledgerChange") {
+      const l = await this.tally.ledgerFresh(n.company, n.ledger);
+      if (!l)
+        return {
+          found: true,
+          mismatches: [{ field: "ledger", expected: n.ledger, actual: "no longer in Tally" }],
+          voucherNumber: null,
+        };
+      const mismatches = compareLedgerChange(n, l);
+      return mismatches.length === 0 || afterPost
+        ? { found: true, mismatches, voucherNumber: null }
+        : { found: false };
+    }
     if (n.kind === "party") {
       const l = await this.tally.ledgerFresh(n.company, n.name);
       return l ? { found: true, mismatches: compareParty(n, l), voucherNumber: null } : { found: false };
@@ -639,6 +861,7 @@ export class Writer {
     this.tally.invalidate(n.company);
     const audit = {
       ...detail,
+      ...(isChange(n) ? { before: n.before } : {}),
       ...(xml ? { xml: clip(xml) } : {}),
       ...(raw ? { tallyResponse: clip(raw) } : {}),
       ...(result ? { importResult: result } : {}),
@@ -661,18 +884,31 @@ export class Writer {
       verified: true,
       company: n.company,
       reference: entry.reference,
-      ...(n.kind === "party"
+      ...(n.kind === "voucherChange"
         ? {
-            party: n.name,
-            summary: `Done: created the party "${n.name}" in ${n.company} and checked it in Tally.`,
-          }
-        : {
+            action: n.action,
             voucherType: n.voucherType,
-            voucherNumber,
+            voucherNumber: n.voucherNumber,
             date: n.date,
-            total: formatRupees(n.totalPaise),
-            summary: `Done: ${n.voucherType} no. ${voucherNumber ?? "?"} on ${n.date} for ${formatRupees(n.totalPaise)} is in Tally (${n.company}) and was checked line by line.`,
-          }),
+            summary: `Done: ${n.voucherType} no. ${n.voucherNumber} of ${n.date} ${ACTION_WORDS[n.action].done} (${n.company}).`,
+          }
+        : n.kind === "ledgerChange"
+          ? {
+              party: n.ledger,
+              summary: `Done: the GST details of "${n.ledger}" were changed in Tally (${n.company}) from ${n.effectiveFrom} and checked.`,
+            }
+          : n.kind === "party"
+            ? {
+                party: n.name,
+                summary: `Done: created the party "${n.name}" in ${n.company} and checked it in Tally.`,
+              }
+            : {
+                voucherType: n.voucherType,
+                voucherNumber,
+                date: n.date,
+                total: formatRupees(n.totalPaise),
+                summary: `Done: ${n.voucherType} no. ${voucherNumber ?? "?"} on ${n.date} for ${formatRupees(n.totalPaise)} is in Tally (${n.company}) and was checked line by line.`,
+              }),
     };
     this.entries.setStatus(entry.previewId, "posted", data);
     return {

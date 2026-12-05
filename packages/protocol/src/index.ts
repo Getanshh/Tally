@@ -227,11 +227,81 @@ export const PurchaseVoucherProposalSchema = z.strictObject({
 });
 export type PurchaseVoucherProposal = z.infer<typeof PurchaseVoucherProposalSchema>;
 
+/* ------------------------------------------- changes to what is already in Tally (Phase 3) */
+
+/** A voucher already in Tally, by type, number and date (as shown in Tally's Day Book). */
+export const ExistingVoucherSchema = z.strictObject({
+  voucherType: z.string().trim().min(1).max(100),
+  voucherNumber: z.string().trim().min(1).max(60),
+  date: isoDate,
+});
+export type ExistingVoucher = z.infer<typeof ExistingVoucherSchema>;
+
+/** Why the change is asked for; kept in the history and shown to the approver. */
+const changeReason = z.string().trim().min(3).max(300);
+
+/** Cancel a voucher (it stays in Tally, marked cancelled). Level Approval at least (rule 4). */
+export const CancelVoucherProposalSchema = z.strictObject({
+  kind: z.literal("cancelVoucher"),
+  voucher: ExistingVoucherSchema,
+  reason: changeReason,
+});
+/** Delete a voucher. Only the Super Admin can approve it (D22). */
+export const DeleteVoucherProposalSchema = z.strictObject({
+  kind: z.literal("deleteVoucher"),
+  voucher: ExistingVoucherSchema,
+  reason: changeReason,
+});
+/**
+ * Replace a voucher with a corrected version of the same voucher type. The replacement is checked
+ * exactly like a new entry (masters, our own rates and tax); the voucher keeps its number.
+ */
+export const AlterVoucherProposalSchema = z.strictObject({
+  kind: z.literal("alterVoucher"),
+  voucher: ExistingVoucherSchema,
+  replacement: z.discriminatedUnion("kind", [
+    AccountingVoucherProposalSchema,
+    ItemVoucherProposalSchema,
+    PurchaseVoucherProposalSchema,
+  ]),
+  reason: changeReason,
+});
+/** Change a party's GST details (GSTIN, registration type, state), from a date. */
+export const AlterLedgerProposalSchema = z.strictObject({
+  kind: z.literal("alterLedger"),
+  ledger: ledgerName,
+  changes: z
+    .strictObject({
+      /** null removes the GSTIN (with registration type Unregistered or Consumer). */
+      gstin: z
+        .string()
+        .trim()
+        .toUpperCase()
+        .regex(/^[0-9A-Z]{15}$/, "GSTIN has 15 letters and digits")
+        .nullable()
+        .optional(),
+      gstRegistrationType: z.enum(GST_REGISTRATION_TYPES).optional(),
+      state: z.string().trim().min(2).max(60).optional(),
+    })
+    .refine((c) => Object.keys(c).length > 0, "Say what should change."),
+  /** The new details apply from this date (default: today). */
+  effectiveFrom: isoDate.optional(),
+  reason: changeReason,
+});
+export type CancelVoucherProposal = z.infer<typeof CancelVoucherProposalSchema>;
+export type DeleteVoucherProposal = z.infer<typeof DeleteVoucherProposalSchema>;
+export type AlterVoucherProposal = z.infer<typeof AlterVoucherProposalSchema>;
+export type AlterLedgerProposal = z.infer<typeof AlterLedgerProposalSchema>;
+
 export const ProposalSchema = z.discriminatedUnion("kind", [
   AccountingVoucherProposalSchema,
   ItemVoucherProposalSchema,
   PurchaseVoucherProposalSchema,
   PartyProposalSchema,
+  CancelVoucherProposalSchema,
+  DeleteVoucherProposalSchema,
+  AlterVoucherProposalSchema,
+  AlterLedgerProposalSchema,
 ]);
 export type Proposal = z.infer<typeof ProposalSchema>;
 
@@ -492,6 +562,11 @@ export const SecureResponseSchema = z.strictObject({
         "STALE",
         "NOT_FOUND",
         "INTERNAL",
+        /* An approved entry that couldn't be posted (Phase 3). */
+        "RECORD_CHANGED",
+        "TALLY_ERROR",
+        "FAILED_VERIFY",
+        "OUTCOME_UNKNOWN",
       ]),
       message: z.string().max(1000),
     })

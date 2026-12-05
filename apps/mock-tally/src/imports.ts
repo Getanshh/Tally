@@ -66,6 +66,9 @@ interface StoredVoucher {
   items: StoredItemLine[];
   guid: string;
   masterId: number;
+  /** Raised on every alteration, as Tally does. */
+  alterId: number;
+  cancelled: boolean;
 }
 
 interface StoredLedger {
@@ -73,7 +76,11 @@ interface StoredLedger {
   parent: string;
   state: string;
   gstin: string;
+  registrationType: string;
+  alterId: number;
 }
+
+type VoucherBody = Omit<StoredVoucher, "number" | "guid" | "masterId" | "alterId" | "cancelled">;
 
 const t = (n: XmlNode, tag: string): string => (textOf(n[tag]) ?? "").trim();
 
@@ -120,25 +127,85 @@ export class ImportState {
     const msg = isNode(data) ? data["TALLYMESSAGE"] : undefined;
     if (!isNode(msg)) return { body: result({ errors: 1, lineError: "No TALLYMESSAGE" }), drop: false };
 
-    let created = 0;
+    const counts = { created: 0, altered: 0, deleted: 0, cancelled: 0 };
     let lastVch = "0";
     let lastMid = "0";
     for (const v of asArray(msg["VOUCHER"]).filter(isNode)) {
-      const r = this.createVoucher(v, fault);
+      const action = (attrOf(v, "ACTION") ?? "Create").trim();
+      const r = action === "Create" ? this.createVoucher(v, fault) : this.changeVoucher(v, action, fault);
       if ("error" in r) return { body: result({ errors: 1, lineError: r.error }), drop: false };
-      created++;
+      counts[r.counted]++;
       lastVch = String(r.masterId);
     }
     for (const l of asArray(msg["LEDGER"]).filter(isNode)) {
-      const r = this.createLedger(l);
+      const action = (attrOf(l, "ACTION") ?? "Create").trim();
+      const r = action === "Alter" ? this.alterLedger(l) : this.createLedger(l);
       if ("error" in r) return { body: result({ errors: 1, lineError: r.error }), drop: false };
-      created++;
+      counts[action === "Alter" ? "altered" : "created"]++;
       lastMid = String(r.masterId);
     }
-    return { body: result({ created, lastVch, lastMid }), drop: fault === "applyThenDrop" };
+    return { body: result({ ...counts, lastVch, lastMid }), drop: fault === "applyThenDrop" };
   }
 
-  private createVoucher(v: XmlNode, fault: ImportFault | null): { masterId: number } | { error: string } {
+  private createVoucher(
+    v: XmlNode,
+    fault: ImportFault | null,
+  ): { masterId: number; counted: "created" } | { error: string } {
+    const body = this.parseVoucher(v, fault);
+    if ("error" in body) return body;
+    const masterId = ++this.masterId;
+    this.vouchers.push({
+      ...body,
+      number: String(this.vouchers.filter((x) => x.type === body.type).length + 1),
+      guid: `mock-vch-${masterId}`,
+      masterId,
+      alterId: masterId,
+      cancelled: false,
+    });
+    return { masterId, counted: "created" };
+  }
+
+  /**
+   * Alter, cancel or delete a voucher picked by REMOTEID (only vouchers imported here). Modelled
+   * on TallyPrime; VERIFY-ON-TALLY (W25, W26).
+   */
+  private changeVoucher(
+    v: XmlNode,
+    action: string,
+    fault: ImportFault | null,
+  ): { masterId: number; counted: "altered" | "deleted" | "cancelled" } | { error: string } {
+    const guid = (attrOf(v, "REMOTEID") ?? "").trim();
+    const i = this.vouchers.findIndex((x) => x.guid === guid);
+    if (!guid || i < 0) return { error: `Voucher with GUID '${guid}' does not exist!` };
+    const old = this.vouchers[i]!;
+    if (action === "Delete") {
+      this.vouchers.splice(i, 1);
+      return { masterId: old.masterId, counted: "deleted" };
+    }
+    if (action === "Cancel") {
+      if (old.cancelled) return { error: "Voucher is already cancelled!" };
+      // Tally keeps a cancelled voucher's number and date but no amounts.
+      Object.assign(old, {
+        cancelled: true,
+        lines: [],
+        items: [],
+        narration: t(v, "NARRATION") || old.narration,
+        alterId: ++this.masterId,
+      });
+      return { masterId: old.masterId, counted: "cancelled" };
+    }
+    if (action !== "Alter") return { error: `Unknown ACTION '${action}'` };
+    const body = this.parseVoucher(v, fault);
+    if ("error" in body) return body;
+    if (body.type !== old.type) return { error: "Voucher type cannot be changed by alteration!" };
+    Object.assign(old, body, {
+      number: t(v, "VOUCHERNUMBER") || old.number,
+      alterId: ++this.masterId,
+    });
+    return { masterId: old.masterId, counted: "altered" };
+  }
+
+  private parseVoucher(v: XmlNode, fault: ImportFault | null): VoucherBody | { error: string } {
     const type = t(v, "VOUCHERTYPENAME");
     if (!this.knownTypes.has(type)) return { error: `Voucher Type '${type}' does not exist!` };
     const lines: StoredLine[] = [];
@@ -194,11 +261,9 @@ export class ImportState {
     }
     if (fault === "tamperRate" && items[0])
       items[0].rate = items[0].rate.replace(/^[\d.]+/, (r) => (Number(r) + 1).toFixed(2));
-    const masterId = ++this.masterId;
-    this.vouchers.push({
+    return {
       date: t(v, "DATE"),
       type,
-      number: String(this.vouchers.filter((x) => x.type === type).length + 1),
       reference: t(v, "REFERENCE"),
       referenceDate: t(v, "REFERENCEDATE"),
       narration: t(v, "NARRATION"),
@@ -206,10 +271,7 @@ export class ImportState {
       lines,
       ledgerTag,
       items,
-      guid: `mock-vch-${masterId}`,
-      masterId,
-    });
-    return { masterId };
+    };
   }
 
   private createLedger(l: XmlNode): { masterId: number } | { error: string } {
@@ -222,13 +284,33 @@ export class ImportState {
     const mailing = asArray(l["LEDMAILINGDETAILS.LIST"]).find(isNode);
     const gst = asArray(l["LEDGSTREGDETAILS.LIST"]).find(isNode);
     this.knownLedgers.add(name);
+    const masterId = ++this.masterId;
     this.ledgers.push({
       name,
       parent,
       state: mailing ? t(mailing, "STATE") : "",
       gstin: gst ? t(gst, "GSTIN") : "",
+      registrationType: gst ? t(gst, "GSTREGISTRATIONTYPE") : "",
+      alterId: masterId,
     });
-    return { masterId: ++this.masterId };
+    return { masterId };
+  }
+
+  /** Alter a ledger created here: a new dated GST (and address) entry becomes the latest. */
+  private alterLedger(l: XmlNode): { masterId: number } | { error: string } {
+    const nameList = l["NAME.LIST"];
+    const name = (attrOf(l, "NAME") ?? "").trim() || (isNode(nameList) ? t(nameList, "NAME") : "");
+    const stored = this.ledgers.find((x) => x.name === name);
+    if (!stored) return { error: `Ledger '${name}' does not exist!` };
+    const mailing = asArray(l["LEDMAILINGDETAILS.LIST"]).find(isNode);
+    const gst = asArray(l["LEDGSTREGDETAILS.LIST"]).find(isNode);
+    if (mailing && t(mailing, "STATE")) stored.state = t(mailing, "STATE");
+    if (gst) {
+      stored.gstin = t(gst, "GSTIN");
+      stored.registrationType = t(gst, "GSTREGISTRATIONTYPE");
+    }
+    stored.alterId = ++this.masterId;
+    return { masterId: this.masterId };
   }
 
   /** Extra <VOUCHER> elements for a voucher export: same date range and marker as Tally would apply. */
@@ -255,12 +337,12 @@ export class ImportState {
       .map(
         (v) =>
           `<VOUCHER REMOTEID="${v.guid}" VCHTYPE="${escapeXml(v.type)}">` +
-          `<DATE TYPE="Date">${v.date}</DATE><GUID>${v.guid}</GUID><ALTERID>${v.masterId}</ALTERID><MASTERID>${v.masterId}</MASTERID>` +
+          `<DATE TYPE="Date">${v.date}</DATE><GUID>${v.guid}</GUID><ALTERID>${v.alterId}</ALTERID><MASTERID>${v.masterId}</MASTERID>` +
           `<VOUCHERTYPENAME>${escapeXml(v.type)}</VOUCHERTYPENAME><VOUCHERNUMBER>${v.number}</VOUCHERNUMBER>` +
           `<REFERENCE>${escapeXml(v.reference)}</REFERENCE>` +
           (v.referenceDate ? `<REFERENCEDATE TYPE="Date">${v.referenceDate}</REFERENCEDATE>` : "") +
           `<NARRATION>${escapeXml(v.narration)}</NARRATION>` +
-          `<PARTYLEDGERNAME>${escapeXml(v.party)}</PARTYLEDGERNAME><ISOPTIONAL>No</ISOPTIONAL><ISCANCELLED>No</ISCANCELLED>` +
+          `<PARTYLEDGERNAME>${escapeXml(v.party)}</PARTYLEDGERNAME><ISOPTIONAL>No</ISOPTIONAL><ISCANCELLED>${v.cancelled ? "Yes" : "No"}</ISCANCELLED>` +
           v.lines
             .map(
               (l) =>
@@ -295,9 +377,11 @@ export class ImportState {
         (l) =>
           `<LEDGER NAME="${escapeXml(l.name)}" RESERVEDNAME=""><PARENT>${escapeXml(l.parent)}</PARENT>` +
           `<LEDSTATENAME>${escapeXml(l.state)}</LEDSTATENAME><ISBILLWISEON>Yes</ISBILLWISEON><CLOSINGBALANCE></CLOSINGBALANCE>` +
-          (l.gstin
-            ? `<LEDGSTREGDETAILS.LIST><APPLICABLEFROM>20260401</APPLICABLEFROM><GSTIN>${l.gstin}</GSTIN></LEDGSTREGDETAILS.LIST>`
-            : "") +
+          `<ALTERID>${l.alterId}</ALTERID>` +
+          `<LEDGSTREGDETAILS.LIST><APPLICABLEFROM>20260401</APPLICABLEFROM>` +
+          `<GSTREGISTRATIONTYPE>${escapeXml(l.registrationType)}</GSTREGISTRATIONTYPE>` +
+          (l.gstin ? `<GSTIN>${l.gstin}</GSTIN>` : "") +
+          `</LEDGSTREGDETAILS.LIST>` +
           `</LEDGER>`,
       )
       .join("");
@@ -307,6 +391,9 @@ export class ImportState {
 /** TallyPrime-style import result. */
 function result(r: {
   created?: number;
+  altered?: number;
+  deleted?: number;
+  cancelled?: number;
   errors?: number;
   lastVch?: string;
   lastMid?: string;
@@ -314,9 +401,9 @@ function result(r: {
 }): string {
   return (
     `<ENVELOPE><HEADER><VERSION>1</VERSION><STATUS>1</STATUS></HEADER><BODY><DATA><IMPORTRESULT>` +
-    `<CREATED>${r.created ?? 0}</CREATED><ALTERED>0</ALTERED><DELETED>0</DELETED>` +
+    `<CREATED>${r.created ?? 0}</CREATED><ALTERED>${r.altered ?? 0}</ALTERED><DELETED>${r.deleted ?? 0}</DELETED>` +
     `<LASTVCHID>${r.lastVch ?? 0}</LASTVCHID><LASTMID>${r.lastMid ?? 0}</LASTMID>` +
-    `<COMBINED>0</COMBINED><IGNORED>0</IGNORED><ERRORS>${r.errors ?? 0}</ERRORS><CANCELLED>0</CANCELLED>` +
+    `<COMBINED>0</COMBINED><IGNORED>0</IGNORED><ERRORS>${r.errors ?? 0}</ERRORS><CANCELLED>${r.cancelled ?? 0}</CANCELLED>` +
     `</IMPORTRESULT>${r.lineError ? `<LINEERROR>${escapeXml(r.lineError)}</LINEERROR>` : ""}</DATA></BODY></ENVELOPE>`
   );
 }

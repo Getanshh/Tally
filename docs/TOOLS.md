@@ -50,12 +50,19 @@ Results: `post_entry` returns `posted` with the voucher number when Tally's read
 `OUTCOME_UNKNOWN` when Tally didn't answer. Calling `post_entry` again then checks Tally for our
 `TB-…` reference first, so it never posts twice.
 
-## Approval tools (Phase 3)
+## Changes and approvals (Phase 3)
 
-| Tool                  | Purpose                                | Status            |
-| --------------------- | -------------------------------------- | ----------------- |
-| `get_proposal_status` | Status + verification result           | planned (Phase 2) |
-| `list_proposals`      | Recent proposals, filterable by status | planned (Phase 2) |
+Changes to what is already in Tally always need approval in the TallyBridge app (deleting: the Super
+Admin only). Claude can only ask; approving needs an authenticator code, entered in the app, never in
+Claude.
+
+| Tool                                                                       | Purpose                                                                                                                                 | Status |
+| -------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- | ------ |
+| `prepare_voucher` / `prepare_invoice` / `prepare_purchase` with `replaces` | Correct a voucher already in Tally: the call is the corrected voucher (same type), checked like a new one; the voucher keeps its number | done   |
+| `prepare_voucher_change`                                                   | Cancel or delete a voucher (exact type, number and date) with a reason; the preview shows it as it is now                               | done   |
+| `prepare_party_gst_change`                                                 | Change a party's GSTIN, registration type or state from a date                                                                          | done   |
+| `post_entry`                                                               | For Confirm/Approval-level previews: sends them to the Approval Centre (`pending_approval`); nothing is posted yet                      | done   |
+| `entry_status`                                                             | pending (in the Approval Centre), posted, rejected (or withdrawn / expired), failed, failed_verify, unknown                             | done   |
 
 Every proposal response ends with a sentence for Claude to relay, e.g.
 _"Proposal PO-2026-00042 is waiting for approval in the Tally Bridge app. Nothing has been posted to Tally yet."_

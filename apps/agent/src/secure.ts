@@ -69,7 +69,17 @@ const fromWrite = (w: WriteOutcome): CallResult =>
     ? { ok: true, data: w.data, detail: w.detail }
     : {
         ok: false,
-        code: w.code === "NOT_ALLOWED" || w.code === "POLICY_DENIED" ? "NOT_ALLOWED" : "BAD_REQUEST",
+        code:
+          w.code === "NOT_ALLOWED" || w.code === "POLICY_DENIED"
+            ? "NOT_ALLOWED"
+            : w.code === "TALLY_TIMEOUT"
+              ? "OUTCOME_UNKNOWN"
+              : w.code === "RECORD_CHANGED" ||
+                  w.code === "TALLY_ERROR" ||
+                  w.code === "FAILED_VERIFY" ||
+                  w.code === "OUTCOME_UNKNOWN"
+                ? w.code
+                : "BAD_REQUEST",
         message: w.message,
         detail: { ...w.detail, writeError: w.code },
       };

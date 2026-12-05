@@ -279,7 +279,14 @@ describe("new parties (D24)", () => {
     const r = await post(p.previewId, p.previewHash);
     expect(r.ok, JSON.stringify(r.error)).toBe(true);
     expect(tally.imports.ledgers).toEqual([
-      { name: "Sagar Foods", parent: "Distributors", state: "Maharashtra", gstin: gstin("27ABCDE1234F1Z") },
+      {
+        name: "Sagar Foods",
+        parent: "Distributors",
+        state: "Maharashtra",
+        gstin: gstin("27ABCDE1234F1Z"),
+        registrationType: "Regular",
+        alterId: expect.any(Number),
+      },
     ]);
     // Now it exists: a second identical party is refused with the existing one as a candidate.
     const dup = await prepare({

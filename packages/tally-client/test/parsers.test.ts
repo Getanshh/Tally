@@ -45,6 +45,8 @@ describe("parsers (shapes observed on real TallyPrime 6)", () => {
       gstDutyHead: null,
       closingBalancePaise: -24860000,
       billWise: true,
+      alterId: null,
+      gstRegistrationType: "Regular",
     });
     expect(l[1]).toMatchObject({ name: "Ram & Shyam's Foods", gstin: "27BBBBB1111B1Z2", priceLevel: null });
     expect(l[2]).toMatchObject({ name: "Ram Traders", closingBalancePaise: 0, gstin: null });

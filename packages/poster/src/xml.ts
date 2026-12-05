@@ -8,7 +8,9 @@ import {
   voucherHeaderFor,
   type AccountingVoucher,
   type ItemVoucher,
+  type LedgerChange,
   type NewParty,
+  type VoucherChange,
 } from "@tally-bridge/core";
 import {
   BILL_TYPES,
@@ -43,7 +45,21 @@ export function importEnvelope(company: string, id: string, message: string): st
 /** Tally's sign convention: Dr = ISDEEMEDPOSITIVE Yes with a negative amount; Cr = No, positive. */
 export const signedPaise = (side: "Dr" | "Cr", paise: number): number => (side === "Dr" ? -paise : paise);
 
-export function voucherImportXml(v: AccountingVoucher, reference: string): string {
+/** An existing voucher an import alters, picked by its GUID; it keeps its number. */
+export interface AlterTarget {
+  guid: string;
+  voucherNumber: string;
+}
+
+/** The opening VOUCHER tag: a new voucher, or an alteration of `target`. VERIFY-ON-TALLY (W25). */
+function voucherOpen(voucherType: string, view: string, target?: AlterTarget): string {
+  const pick = target
+    ? `${V.ATTR_REMOTEID}="${escapeXml(target.guid)}" ${V.ATTR_ACTION}="${V.ACTION_ALTER}"`
+    : `${V.ATTR_ACTION}="${V.ACTION_CREATE}"`;
+  return `<${V.VOUCHER} ${pick} ${V.ATTR_VCHTYPE}="${escapeXml(voucherType)}" ${V.ATTR_OBJVIEW}="${view}">`;
+}
+
+export function voucherImportXml(v: AccountingVoucher, reference: string, target?: AlterTarget): string {
   const date = toTallyDate(v.date);
   let partyMarked = false;
   const lines = v.lines
@@ -70,10 +86,11 @@ export function voucherImportXml(v: AccountingVoucher, reference: string): strin
     })
     .join("");
   const voucher =
-    `<${V.VOUCHER} ${V.ATTR_VCHTYPE}="${escapeXml(v.voucherType)}" ${V.ATTR_ACTION}="${V.ACTION_CREATE}" ${V.ATTR_OBJVIEW}="${V.ACCOUNTING_VIEW}">` +
+    voucherOpen(v.voucherType, V.ACCOUNTING_VIEW, target) +
     el(V.DATE, date) +
     el(V.EFFECTIVEDATE, date) +
     el(V.VOUCHERTYPENAME, v.voucherType) +
+    (target ? el(V.VOUCHERNUMBER, target.voucherNumber) : "") +
     el(V.REFERENCE, reference) +
     (v.narration ? el(V.NARRATION, v.narration) : "") +
     (v.partyLedger ? el(V.PARTYLEDGERNAME, v.partyLedger) : "") +
@@ -123,7 +140,7 @@ export function partyImportXml(p: NewParty): string {
  * VERIFY-ON-TALLY (W11, W19, W20): inventory, batch and accounting allocation shapes; orders;
  * the order-link tags.
  */
-export function itemVoucherImportXml(v: ItemVoucher, reference: string): string {
+export function itemVoucherImportXml(v: ItemVoucher, reference: string, target?: AlterTarget): string {
   const date = toTallyDate(v.date);
   // Sales, sales orders and debit notes credit the items; credit notes, purchases and POs debit them.
   const s = ITEM_SIGN[v.voucherClass];
@@ -182,10 +199,11 @@ export function itemVoucherImportXml(v: ItemVoucher, reference: string): string 
     })
     .join("");
   const voucher =
-    `<${V.VOUCHER} ${V.ATTR_VCHTYPE}="${escapeXml(v.voucherType)}" ${V.ATTR_ACTION}="${V.ACTION_CREATE}" ${V.ATTR_OBJVIEW}="${V.INVOICE_VIEW}">` +
+    voucherOpen(v.voucherType, V.INVOICE_VIEW, target) +
     el(V.DATE, date) +
     el(V.EFFECTIVEDATE, date) +
     el(V.VOUCHERTYPENAME, v.voucherType) +
+    (target ? el(V.VOUCHERNUMBER, target.voucherNumber) : "") +
     el(V.REFERENCE, head.reference) +
     (head.referenceDate ? el(V.REFERENCEDATE, toTallyDate(head.referenceDate)) : "") +
     (head.narration ? el(V.NARRATION, head.narration) : "") +
@@ -208,4 +226,60 @@ export function itemVoucherImportXml(v: ItemVoucher, reference: string): string 
     (v.roundOff ? ledgerLine(v.roundOff.ledger, s * v.roundOff.amountPaise, false) : "") +
     `</${V.VOUCHER}>`;
   return importEnvelope(v.company, IMPORT_IDS.VOUCHERS, voucher);
+}
+
+/**
+ * Alter, cancel or delete an existing voucher, picked by its GUID (REMOTEID). An alteration sends
+ * the whole corrected voucher with our reference; cancel and delete send only what identifies it.
+ * VERIFY-ON-TALLY (W25, W26): ACTION="Alter"/"Cancel"/"Delete" with REMOTEID on TallyPrime 6.
+ */
+export function voucherChangeXml(c: VoucherChange, reference: string): string {
+  const target = { guid: c.guid, voucherNumber: c.voucherNumber };
+  if (c.action === "alter") {
+    const r = c.replacement!;
+    return r.kind === "itemVoucher"
+      ? itemVoucherImportXml(r, reference, target)
+      : voucherImportXml(r, reference, target);
+  }
+  const date = toTallyDate(c.date);
+  const action = c.action === "cancel" ? V.ACTION_CANCEL : V.ACTION_DELETE;
+  const voucher =
+    `<${V.VOUCHER} ${V.ATTR_REMOTEID}="${escapeXml(c.guid)}" ${V.ATTR_VCHTYPE}="${escapeXml(c.voucherType)}" ${V.ATTR_ACTION}="${action}">` +
+    el(V.DATE, date) +
+    el(V.VOUCHERTYPENAME, c.voucherType) +
+    el(V.VOUCHERNUMBER, c.voucherNumber) +
+    (c.action === "cancel"
+      ? el(V.NARRATION, `Cancelled through TallyBridge [${reference}]: ${c.reason}`)
+      : "") +
+    `</${V.VOUCHER}>`;
+  return importEnvelope(c.company, IMPORT_IDS.VOUCHERS, voucher);
+}
+
+/**
+ * Change a party's GST details: a new dated GST registration entry (and new address details when
+ * the state changes) from `effectiveFrom`. VERIFY-ON-TALLY (W27): ACTION="Alter" on a ledger keeps
+ * everything not sent; dated lists get a new entry rather than replacing the old one.
+ */
+export function ledgerChangeXml(c: LedgerChange): string {
+  const from = toTallyDate(c.effectiveFrom);
+  const ledger =
+    `<${L.LEDGER} ${L.ATTR_NAME}="${escapeXml(c.ledger)}" ${L.ATTR_ACTION}="${L.ACTION_ALTER}">` +
+    `<${L.NAME_LIST}>${el(L.NAME, c.ledger)}</${L.NAME_LIST}>` +
+    el(L.PARENT, c.group) +
+    (c.stateChanged
+      ? `<${L.MAILING}>` +
+        el(L.APPLICABLEFROM, from) +
+        el(L.MAILINGNAME, c.ledger) +
+        el(L.STATE, c.after.state) +
+        el(L.COUNTRY, "India") +
+        `</${L.MAILING}>`
+      : "") +
+    `<${L.GST_REG}>` +
+    el(L.APPLICABLEFROM, from) +
+    el(L.GSTREGISTRATIONTYPE, c.after.registrationType) +
+    el(L.PLACEOFSUPPLY, c.after.state) +
+    (c.after.gstin ? el(L.GSTIN, c.after.gstin) : "") +
+    `</${L.GST_REG}>` +
+    `</${L.LEDGER}>`;
+  return importEnvelope(c.company, IMPORT_IDS.MASTERS, ledger);
 }

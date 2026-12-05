@@ -7,7 +7,9 @@ import {
   voucherHeaderFor,
   type AccountingVoucher,
   type ItemVoucher,
+  type LedgerChange,
   type NewParty,
+  type VoucherChange,
 } from "@tally-bridge/core";
 import {
   parseTallyQuantity,
@@ -161,5 +163,57 @@ export function compareItemVoucher(
   const total = party ? Math.abs(party.amountPaise) : actual.totalPaise;
   if (total !== expected.totalPaise)
     out.push({ field: "total", expected: String(expected.totalPaise), actual: String(total) });
+  return out;
+}
+
+/**
+ * Read-back of a voucher change (rules 4 and 7). `found` is the voucher with the same GUID as read
+ * now (null if it is gone); for an alteration, `byReference` is the voucher carrying our reference.
+ * Returns null when the change isn't in Tally (yet), otherwise the differences (empty = verified).
+ */
+export function compareVoucherChange(
+  c: VoucherChange,
+  reference: string,
+  found: VoucherRecord | null,
+  byReference: VoucherRecord[],
+): Mismatch[] | null {
+  if (c.action === "delete") return found ? null : [];
+  if (c.action === "cancel") {
+    if (!found) return [{ field: "voucher", expected: "cancelled", actual: "no longer in Tally" }];
+    if (!found.cancelled) return null;
+    const out: Mismatch[] = [];
+    if (found.voucherNumber !== c.voucherNumber)
+      out.push({ field: "voucherNumber", expected: c.voucherNumber, actual: found.voucherNumber });
+    return out;
+  }
+  // Alteration: the corrected voucher, with our reference, in place of the old one.
+  const v = byReference[0];
+  if (!v) return null;
+  const r = c.replacement!;
+  const out =
+    r.kind === "itemVoucher" ? compareItemVoucher(r, reference, v) : compareVoucher(r, reference, v);
+  if (v.guid !== c.guid)
+    out.push({ field: "guid", expected: `${c.guid} (the original voucher)`, actual: v.guid ?? "(none)" });
+  if (v.voucherNumber !== c.voucherNumber)
+    out.push({ field: "voucherNumber", expected: c.voucherNumber, actual: v.voucherNumber });
+  if (byReference.length > 1)
+    out.push({
+      field: "count",
+      expected: "1 voucher",
+      actual: `${byReference.length} vouchers with this reference`,
+    });
+  return out;
+}
+
+/** Read-back of a party's changed GST details. */
+export function compareLedgerChange(expected: LedgerChange, actual: LedgerRecord): Mismatch[] {
+  const out: Mismatch[] = [];
+  const check = (field: string, e: string | null, a: string | null) => {
+    if (!same(e, a)) out.push({ field, expected: e ?? "(none)", actual: a ?? "(none)" });
+  };
+  check("group", expected.group, actual.group);
+  check("gstin", expected.after.gstin, actual.gstin?.toUpperCase() ?? null);
+  check("state", expected.after.state, actual.state);
+  check("gstRegistrationType", expected.after.registrationType, actual.gstRegistrationType);
   return out;
 }

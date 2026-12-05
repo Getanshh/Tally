@@ -78,17 +78,16 @@ does: [`PRODUCT.md`](PRODUCT.md). Look and feel: [`DESIGN.md`](DESIGN.md). Safet
 
 ### Operations the agent accepts
 
-| Operation        | From                                  | Notes                                                                                                                                                                |
-| ---------------- | ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `health`         | cloud, apps                           | Tally reachable, companies, agent version                                                                                                                            |
-| `export`         | MCP (via cloud), apps                 | named collection or report, typed params                                                                                                                             |
-| `prepare`        | MCP                                   | validates a write and returns the **preview** (exact voucher, numbers, required level) with a preview ID                                                             |
-| `post`           | MCP (Direct)                          | posts a preview the same user confirmed (same preview hash): re-check, post, read back, compare                                                                      |
-| `execute`        | MCP (Direct) or apps (after approval) | create / alter / cancel / **delete** a voucher or master, with its authorisation                                                                                     |
-| `decide`         | apps (Approval Centre)                | approve or reject a pending request, with the approver's code                                                                                                        |
-| `pair`           | apps                                  | pair a new app installation: its public key plus a proof that it knows the one-time pairing code                                                                     |
-| `secure`         | apps                                  | a sealed envelope only the agent can open: whoami, authenticator setup/recovery/reset, `policy.get`, `policy.apply` (Super Admin's code), devices list/invite/revoke |
-| _(nothing else)_ |                                       | no raw XML, no Tally settings changes                                                                                                                                |
+| Operation        | From                  | Notes                                                                                                                                                                                                                                                                                          |
+| ---------------- | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `health`         | cloud, apps           | Tally reachable, companies, agent version                                                                                                                                                                                                                                                      |
+| `export`         | MCP (via cloud), apps | named collection or report, typed params                                                                                                                                                                                                                                                       |
+| `prepare`        | MCP                   | validates a write (new entry, or a change to a voucher or party already in Tally) and returns the **preview** (exact voucher, numbers, required level) with a preview ID                                                                                                                       |
+| `post`           | MCP                   | the user's "yes" to a preview (same hash): Direct → re-check, post, read back, compare; Confirm/Approval → a pending request in the Approval Centre                                                                                                                                            |
+| `pair`           | apps                  | pair a new app installation: its public key plus a proof that it knows the one-time pairing code                                                                                                                                                                                               |
+| `secure`         | apps                  | a sealed envelope only the agent can open: whoami, authenticator setup/recovery/reset, `policy.get`, `policy.apply` (Super Admin's code), devices list/invite/revoke, `approvals.list` / `approvals.decide` (with the approver's code) / `approvals.reject`, `history.list` (the full history) |
+| `history`        | cloud                 | who did what and when, without any Tally data (D26); the full history only through `secure`                                                                                                                                                                                                    |
+| _(nothing else)_ |                       | no raw XML, no Tally settings changes                                                                                                                                                                                                                                                          |
 
 ## Authorisation
 
@@ -96,11 +95,13 @@ Levels per operation: **Off**, **Direct**, **Confirm** (requester's code), **App
 Super Admin code; two people above the threshold). Floors that can't be lowered: modify, cancel and
 master changes at **Approval**; **delete at Approval by the Super Admin only** (D22).
 
-- **Direct:** `prepare` returns a preview; the user confirms in Claude; `execute` must quote the
-  preview ID and the same request hash. Optional amount caps.
-- **Approval:** `execute` on a sensitive operation creates a **pending request** in the agent; apps show
-  it in the Approval Centre; an approver sends `decide` with their code; the agent verifies it, then
-  executes. The approval is bound to the request hash: any change → new request, fresh approval.
+- **Direct:** `prepare` returns a preview; the user confirms in Claude; `post` must quote the
+  preview ID and the same request hash. Optional amount caps (above the cap: Approval).
+- **Confirm / Approval:** `post` creates a **pending request** in the agent (72 hours); apps show it in
+  the Approval Centre; the requester (Confirm) or an approver (Approval) sends `approvals.decide` with
+  their code over the sealed channel; the agent verifies the code, then re-checks and posts. The
+  approval is bound to the request hash: any change → new request, fresh approval. Nobody approves
+  their own request; codes never pass through Claude or the cloud in readable form.
 - **Codes are checked by the agent** against secrets it holds; secrets never go to the cloud. Each code
   is accepted once, in its 30-second window.
 - **The policy lives in the agent** and changes only with the Super Admin's code, so a compromised
@@ -199,4 +200,11 @@ policy in the agent, changed only with the Super Admin's code; Devices and Permi
 **Step 4 done** (purchase side: purchase orders at the item's standard cost, purchase invoices that
 must be against a PO with quantities checked against what is pending and rates from the PO, debit
 notes at the purchase invoice's rates; the supplier's invoice number is never entered twice).
-Next: review of Phase 2, then Phase 3 (approvals, modify/cancel/delete, mobile).
+
+Phase 3 progress: **step 1 done** (Approval Centre in the agent: Confirm and Approval levels,
+pending requests bound to the request hash, codes checked by the agent over the sealed channel, two
+approvers above the threshold, nobody approves their own request, 72-hour expiry; the full history
+only over the sealed channel). **Step 2 done** (changes to what is already in Tally, always at least
+Approval: correct a voucher with a re-checked replacement, cancel, delete (Super Admin only), change
+a party's GST details; the record is re-read and refused if its `ALTERID` moved; the before image is
+kept in the history; every change is read back).

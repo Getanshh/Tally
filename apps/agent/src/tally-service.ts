@@ -319,6 +319,8 @@ export class TallyService {
     p: PurchaseVoucherProposal,
     m: Masters,
     today: string,
+    /** GUID of a voucher being altered: it doesn't count against itself. */
+    exclude: string | null = null,
   ): Promise<{ links: PurchaseLinks; warnings: string[] }> {
     const warnings: string[] = [];
     const links: PurchaseLinks = {};
@@ -348,12 +350,14 @@ export class TallyService {
         `Only purchases up to ${to} were checked against the purchase order and the supplier's invoice number (TallyBridge looks at most ${MAX_LINK_DAYS} days).`,
       );
     }
-    const purchases = await this.purchasesOf(company, m, p.party, from, to);
+    const purchases = (await this.purchasesOf(company, m, p.party, from, to)).filter(
+      (v) => !exclude || v.guid !== exclude,
+    );
     if (p.supplierInvoice) {
       const taken = purchases.find((v) => v.reference === p.supplierInvoice!.number);
       if (taken) links.supplierInvoiceTaken = { voucherNumber: taken.voucherNumber, date: taken.date! };
     }
-    if (po) links.order = linkedVoucher(po, await this.invoicedAgainst(company, m, po, purchases));
+    if (po) links.order = linkedVoucher(po, await this.invoicedAgainst(company, m, po, purchases, exclude));
     return { links, warnings };
   }
 
@@ -379,6 +383,7 @@ export class TallyService {
     m: Masters,
     po: VoucherRecord,
     purchases: readonly VoucherIndexRecord[],
+    exclude: string | null,
   ): Promise<Map<string, number>> {
     const used = new Map<string, number>();
     const days = [
@@ -387,10 +392,23 @@ export class TallyService {
     for (const day of days)
       for (const v of await this.vouchersOn(company, day)) {
         if (v.party !== po.party || v.cancelled || m.baseVoucherType(v.voucherType) !== "Purchase") continue;
+        if (exclude && v.guid === exclude) continue;
         for (const l of v.itemLines)
           if (l.orderNo === po.voucherNumber) used.set(l.item, (used.get(l.item) ?? 0) + qtyOf(l));
       }
     return used;
+  }
+
+  /**
+   * Every voucher of one day, read now from a voucher collection (not the Day Book), cancelled ones
+   * included: to find a voucher to change and to read the change back.
+   * VERIFY-ON-TALLY (W26): the collection lists cancelled vouchers with ISCANCELLED = Yes.
+   */
+  async vouchersOfDay(company: string, day: string): Promise<VoucherRecord[]> {
+    const { root } = await this.client.export(
+      requestCatalog.vouchers(company, day, day, { currentDate: this.cur(day) }),
+    );
+    return parseVouchers(root).filter((v) => v.date === day);
   }
 
   /** Fresh read of one ledger by exact name (read-back of a new party). */
@@ -622,6 +640,7 @@ export class TallyService {
             m,
             po,
             await this.purchasesOf(company, m, po.party, q.date, to),
+            null,
           ),
         );
         const byItem = new Map<string, { ordered: number; rateE4: number }>();
