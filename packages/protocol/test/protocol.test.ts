@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { AgentToCloudSchema, OPERATION_NAMES, parseCloudToAgent } from "../src";
+import {
+  AgentToCloudSchema,
+  OPERATION_KEYS,
+  OPERATION_NAMES,
+  PolicyDraftSchema,
+  SecureRequestSchema,
+  parseCloudToAgent,
+} from "../src";
 
 const now = "2026-12-04T10:00:00.000Z";
 const req = (operation: unknown) =>
@@ -43,7 +50,8 @@ describe("read operations", () => {
       "post",
       "execute",
       "decide",
-      "applyPolicy",
+      "pair",
+      "secure",
     ]);
   });
 
@@ -200,40 +208,57 @@ describe("execute (writes)", () => {
   });
 });
 
-describe("applyPolicy", () => {
-  const policy = {
-    version: 4,
-    writeEnabled: false,
-    writeAllowedCompanies: ["X TEST"],
-    secondApprovalThresholdPaise: 10_000_000,
+describe("agent policy and the secure channel", () => {
+  const rules = Object.fromEntries(OPERATION_KEYS.map((k) => [k, { level: "direct", directCapPaise: null }]));
+  const draft = {
     superAdmin: "user_admin1",
-    approvers: ["user_apprv1"],
-    rules: [
-      { operation: "create:purchaseOrder", level: "approval" },
-      { operation: "create:sales:Sales", level: "direct", directCapPaise: 2_500_000 },
-      { operation: "alter:voucher", level: "approval" },
-    ],
+    admins: ["user_apprv1"],
+    allowedVoucherTypes: ["Receipt", "Sales"],
+    operations: rules,
+    users: { user_member1: { "create:sales": { level: "approval", directCapPaise: null } } },
+    secondApprovalThresholdPaise: 10_000_000,
   };
-  const apply = (p: object) =>
-    ok({
-      op: "applyPolicy",
-      params: { policy: p, policyHash: "b".repeat(64), superAdminCode: code("user_admin1") },
-    });
+  const key = "B" + "A".repeat(86);
+  const env = { v: 1, salt: "s".repeat(22), iv: "i".repeat(16), ct: "c".repeat(40) };
 
-  it("accepts a valid policy", () => {
-    expect(apply(policy)).toBe(true);
-  });
-  it("refuses alter/cancel below approval (D18)", () => {
+  it("accepts a full policy draft and refuses unknown operations", () => {
+    expect(PolicyDraftSchema.safeParse(draft).success).toBe(true);
     expect(
-      apply({ ...policy, rules: [{ operation: "alter:voucher", level: "direct", directCapPaise: 1 }] }),
+      PolicyDraftSchema.safeParse({
+        ...draft,
+        operations: { ...rules, "delete:voucher": { level: "direct", directCapPaise: null } },
+      }).success,
     ).toBe(false);
-    expect(apply({ ...policy, rules: [{ operation: "cancel:voucher", level: "confirm" }] })).toBe(false);
+    const { "create:party": _omit, ...missing } = rules;
+    expect(PolicyDraftSchema.safeParse({ ...draft, operations: missing }).success).toBe(false);
   });
-  it("refuses direct without a cap (D19)", () => {
-    expect(apply({ ...policy, rules: [{ operation: "create:sales:Sales", level: "direct" }] })).toBe(false);
+
+  it("policy changes travel only inside the encrypted channel", () => {
+    expect(ok({ op: "applyPolicy", params: { policy: draft } })).toBe(false);
+    expect(ok({ op: "secure", params: { deviceId: "dev_12345678", envelope: env } })).toBe(true);
+    expect(
+      ok({ op: "secure", params: { deviceId: "dev_12345678", envelope: env, call: "policy.apply" } }),
+    ).toBe(false);
+    const call = SecureRequestSchema.safeParse({
+      nonce: "n_12345678",
+      at: now,
+      body: { call: "policy.apply", baseVersion: 1, policy: draft, code: "123456" },
+    });
+    expect(call.success).toBe(true);
+    expect(
+      SecureRequestSchema.safeParse({
+        nonce: "n_12345678",
+        at: now,
+        body: { call: "policy.apply", baseVersion: 1, policy: draft },
+      }).success,
+    ).toBe(false);
   });
-  it("needs the Super Admin code", () => {
-    expect(ok({ op: "applyPolicy", params: { policy, policyHash: "b".repeat(64) } })).toBe(false);
+
+  it("pairing carries public keys and a proof, never the pairing code", () => {
+    const pair = { devicePublicKey: key, agentPublicKey: key, deviceName: "Office PC", mac: "m".repeat(43) };
+    expect(ok({ op: "pair", params: pair })).toBe(true);
+    expect(ok({ op: "pair", params: { ...pair, code: "TBP-AAAA-BBBB-CCCC" } })).toBe(false);
+    expect(ok({ op: "pair", params: { ...pair, devicePublicKey: "short" } })).toBe(false);
   });
 });
 
@@ -246,6 +271,8 @@ describe("agent → cloud messages", () => {
       businessId: "biz_12345678",
       agentVersion: "0.1.0",
       policyVersion: 0,
+      agentPublicKey: "B" + "A".repeat(86),
+      pairingOpen: true,
       tallyReachable: true,
       companies: ["X TEST"],
     };
@@ -327,22 +354,8 @@ describe("prepare and decide", () => {
       }),
     ).toBe(false);
   });
-  it("delete can't be loosened in the policy (D22)", () => {
-    const policy = {
-      version: 5,
-      writeEnabled: true,
-      writeAllowedCompanies: ["X TEST"],
-      secondApprovalThresholdPaise: 1,
-      superAdmin: "user_admin1",
-      approvers: [],
-      rules: [{ operation: "delete:voucher", level: "direct", directCapPaise: 100 }],
-    };
-    expect(
-      ok({
-        op: "applyPolicy",
-        params: { policy, policyHash: "b".repeat(64), superAdminCode: code("user_admin1") },
-      }),
-    ).toBe(false);
+  it("the policy has no delete, alter or cancel keys: those come with their fixed floors (D22)", () => {
+    expect(OPERATION_KEYS.some((k) => /^(alter|cancel|delete):/.test(k))).toBe(false);
   });
 });
 

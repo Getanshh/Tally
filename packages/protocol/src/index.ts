@@ -74,7 +74,7 @@ export const CodeEntrySchema = z.strictObject({
 export type CodeEntry = z.infer<typeof CodeEntrySchema>;
 
 /**
- * How a write is authorised. The agent checks it against its own signed policy:
+ * How a write is authorised. The agent checks it against its own policy:
  * - direct:   no code; only if the policy allows this user/operation/amount (D19)
  * - confirm:  the requester's own code
  * - approval: one or two approvers' codes (never the requester's), D20
@@ -307,50 +307,172 @@ export const DecideParamsSchema = z.discriminatedUnion("decision", [
 ]);
 export type DecideParams = z.infer<typeof DecideParamsSchema>;
 
-/* ------------------------------------------------------------ signed policy */
+/* ------------------------------------------------------------ agent policy */
 
-export const PolicyRuleSchema = z.strictObject({
-  /** e.g. "create:purchaseOrder", "create:sales:CDS B2B SALES", "alter:voucher" */
-  operation: z.string().regex(/^(read|create|alter|cancel|delete):[A-Za-z0-9 :()/_-]{1,80}$/),
+/**
+ * What the policy governs, one key per kind of entry (Phase 2). Modify/cancel/delete and master
+ * changes join in Phase 3 with their fixed floors (rule 4).
+ */
+export const OPERATION_KEYS = [
+  "create:receipt",
+  "create:payment",
+  "create:contra",
+  "create:journal",
+  "create:sales",
+  "create:creditNote",
+  "create:salesOrder",
+  "create:party",
+] as const;
+export type OperationKey = (typeof OPERATION_KEYS)[number];
+
+const paise = z.number().int().nonnegative().max(1e13);
+
+export const OperationRuleSchema = z.strictObject({
   level: z.enum(AUTH_LEVELS),
-  /** For "direct": the largest amount (paise) that may run without a code. */
-  directCapPaise: z.number().int().nonnegative().optional(),
-  /** Optional per-user override; can only be stricter than the business rule. */
-  userId: userId.optional(),
+  /** For "direct": the largest entry (paise) that may post without approval; null = no cap. */
+  directCapPaise: paise.nullable(),
+});
+export type OperationRule = z.infer<typeof OperationRuleSchema>;
+
+const rulesShape = Object.fromEntries(OPERATION_KEYS.map((k) => [k, OperationRuleSchema])) as Record<
+  OperationKey,
+  typeof OperationRuleSchema
+>;
+const overrideShape = Object.fromEntries(
+  OPERATION_KEYS.map((k) => [k, OperationRuleSchema.optional()]),
+) as Record<OperationKey, z.ZodOptional<typeof OperationRuleSchema>>;
+
+/**
+ * The permission policy. It lives in the agent and changes only through `policy.apply` with the
+ * Super Admin's authenticator code (safety rule 1). The agent's local settings on the Tally
+ * computer (write switch, allowed companies, TEST guard) still apply on top and can't be loosened
+ * from here.
+ */
+export const AgentPolicySchema = z.strictObject({
+  version: z.number().int().positive(),
+  updatedAt: z.iso.datetime(),
+  /** userId of whoever applied it, or "local" for the first version made from the agent's settings. */
+  updatedBy: z.string().max(64),
+  /** null until the first device is paired from the Tally computer. */
+  superAdmin: userId.nullable(),
+  admins: z.array(userId).max(50),
+  /** Exact Tally voucher type names entries may be created in. */
+  allowedVoucherTypes: z.array(z.string().trim().min(1).max(200)).max(200),
+  operations: z.strictObject(rulesShape),
+  /** Per-person rules; only ever stricter than `operations`. */
+  users: z.record(userId, z.strictObject(overrideShape)).default({}),
+  /** Above this amount an approval needs two approvers (D20, Phase 3). null = never. */
+  secondApprovalThresholdPaise: paise.nullable(),
+});
+export type AgentPolicy = z.infer<typeof AgentPolicySchema>;
+
+/** What the Super Admin edits; the agent fills in version, time and author. */
+export const PolicyDraftSchema = AgentPolicySchema.omit({ version: true, updatedAt: true, updatedBy: true });
+export type PolicyDraft = z.infer<typeof PolicyDraftSchema>;
+
+/* ------------------------------------------------- devices and the secure channel */
+
+const b64url = (min: number, max: number) =>
+  z
+    .string()
+    .min(min)
+    .max(max)
+    .regex(/^[A-Za-z0-9_-]+$/);
+/** A raw P-256 public key, base64url (65 bytes). */
+export const PublicKeySchema = b64url(87, 87);
+
+/** An end-to-end encrypted message (packages/crypto). The cloud can't read or change it. */
+export const EnvelopeSchema = z.strictObject({
+  v: z.literal(1),
+  salt: b64url(22, 22),
+  iv: b64url(16, 16),
+  ct: b64url(22, 400_000),
 });
 
-export const PolicySchema = z
-  .strictObject({
-    version: z.number().int().positive(),
-    writeEnabled: z.boolean(),
-    writeAllowedCompanies: z.array(companyName).max(20),
-    secondApprovalThresholdPaise: z.number().int().nonnegative(),
-    superAdmin: userId,
-    approvers: z.array(userId).max(50),
-    rules: z.array(PolicyRuleSchema).max(500),
-  })
-  .superRefine((p, ctx) => {
-    for (const r of p.rules) {
-      if (/^(alter|cancel|delete):/.test(r.operation) && r.level !== "approval" && r.level !== "off") {
-        ctx.addIssue({
-          code: "custom",
-          message: `${r.operation}: alter/cancel/delete can only be 'approval' or 'off' (D18, D22)`,
-        });
-      }
-      if (r.level === "direct" && r.directCapPaise === undefined) {
-        ctx.addIssue({ code: "custom", message: `${r.operation}: 'direct' needs directCapPaise (D19)` });
-      }
-    }
-  });
-export type Policy = z.infer<typeof PolicySchema>;
-
-/** A policy change: the agent applies it only with a valid Super Admin code. */
-export const ApplyPolicyParamsSchema = z.strictObject({
-  policy: PolicySchema,
-  policyHash: z.string().regex(/^[0-9a-f]{64}$/),
-  superAdminCode: CodeEntrySchema,
+/**
+ * Pair an app installation with the agent. The pairing code itself never leaves the device or the
+ * Tally computer: the app proves it knows the code with `mac` (HMAC over both public keys).
+ */
+export const PairParamsSchema = z.strictObject({
+  devicePublicKey: PublicKeySchema,
+  /** The agent key the app was given by the cloud; the agent checks it's really its own. */
+  agentPublicKey: PublicKeySchema,
+  deviceName: z.string().trim().min(1).max(80),
+  mac: b64url(43, 43),
 });
-export type ApplyPolicyParams = z.infer<typeof ApplyPolicyParamsSchema>;
+export type PairParams = z.infer<typeof PairParamsSchema>;
+
+export const SecureParamsSchema = z.strictObject({
+  deviceId: id,
+  envelope: EnvelopeSchema,
+});
+export type SecureParams = z.infer<typeof SecureParamsSchema>;
+
+const ownCode = { code: totp };
+
+/**
+ * Calls an app may make inside the encrypted channel. Codes go only here, never through Claude
+ * (rule 12); each is checked by the agent against secrets only it holds.
+ */
+export const SecureCallSchema = z.discriminatedUnion("call", [
+  z.strictObject({ call: z.literal("whoami") }),
+  z.strictObject({ call: z.literal("authenticator.begin") }),
+  z.strictObject({ call: z.literal("authenticator.confirm"), ...ownCode }),
+  /** Forgotten phone: a one-time backup code clears your own authenticator so you can set it up again. */
+  z.strictObject({
+    call: z.literal("authenticator.recover"),
+    backupCode: z
+      .string()
+      .trim()
+      .regex(/^[A-Za-z0-9 -]{8,20}$/),
+  }),
+  /** Super Admin only: clear someone else's authenticator. */
+  z.strictObject({ call: z.literal("authenticator.reset"), userId, ...ownCode }),
+  z.strictObject({ call: z.literal("policy.get") }),
+  z.strictObject({
+    call: z.literal("policy.apply"),
+    /** The version the edit started from; a newer policy in between → refused. */
+    baseVersion: z.number().int().positive(),
+    policy: PolicyDraftSchema,
+    ...ownCode,
+  }),
+  z.strictObject({ call: z.literal("devices.list") }),
+  /** Super Admin only: a one-time pairing code for this person's new phone or computer. */
+  z.strictObject({ call: z.literal("devices.invite"), userId, ...ownCode }),
+  z.strictObject({ call: z.literal("devices.revoke"), deviceId: id }),
+]);
+export type SecureCall = z.infer<typeof SecureCallSchema>;
+export type SecureCallName = SecureCall["call"];
+
+/** Inside the envelope, app → agent. `nonce` and `at` stop a recorded request being replayed. */
+export const SecureRequestSchema = z.strictObject({
+  nonce: id,
+  at: z.iso.datetime(),
+  body: SecureCallSchema,
+});
+export type SecureRequest = z.infer<typeof SecureRequestSchema>;
+
+/** Inside the envelope, agent → app. Echoes the nonce so an old answer can't be passed off as new. */
+export const SecureResponseSchema = z.strictObject({
+  nonce: id,
+  ok: z.boolean(),
+  data: z.unknown().optional(),
+  error: z
+    .strictObject({
+      code: z.enum([
+        "BAD_REQUEST",
+        "NOT_ALLOWED",
+        "CODE_INVALID",
+        "LOCKED",
+        "STALE",
+        "NOT_FOUND",
+        "INTERNAL",
+      ]),
+      message: z.string().max(1000),
+    })
+    .optional(),
+});
+export type SecureResponse = z.infer<typeof SecureResponseSchema>;
 
 /* ------------------------------------------------------------- read queries */
 
@@ -423,7 +545,8 @@ export const OperationSchema = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("post"), params: PostParamsSchema }),
   z.strictObject({ op: z.literal("execute"), params: ExecuteParamsSchema }),
   z.strictObject({ op: z.literal("decide"), params: DecideParamsSchema }),
-  z.strictObject({ op: z.literal("applyPolicy"), params: ApplyPolicyParamsSchema }),
+  z.strictObject({ op: z.literal("pair"), params: PairParamsSchema }),
+  z.strictObject({ op: z.literal("secure"), params: SecureParamsSchema }),
 ]);
 export type Operation = z.infer<typeof OperationSchema>;
 export const OPERATION_NAMES = [
@@ -435,7 +558,8 @@ export const OPERATION_NAMES = [
   "post",
   "execute",
   "decide",
-  "applyPolicy",
+  "pair",
+  "secure",
 ] as const;
 
 /** Who caused a request: recorded in the agent's history. */
@@ -500,8 +624,12 @@ export const HelloSchema = z.strictObject({
   /** The business this agent belongs to (also bound to its token on the cloud side). */
   businessId: id,
   agentVersion: z.string().max(40),
-  /** Version of the signed policy the agent is enforcing (0 = none yet: writes refused). */
+  /** Version of the permission policy the agent is enforcing. */
   policyVersion: z.number().int().nonnegative(),
+  /** The agent's end-to-end encryption key; apps pin it at pairing. */
+  agentPublicKey: PublicKeySchema,
+  /** True until the first app is paired from the Tally computer. */
+  pairingOpen: z.boolean(),
   tallyReachable: z.boolean(),
   companies: z.array(z.string()).max(50),
 });
@@ -516,6 +644,8 @@ export const EventSchema = z.strictObject({
     "executeStarted",
     "executeFinished",
     "policyApplied",
+    "devicePaired",
+    "deviceRevoked",
     "lowMemory",
   ]),
   at: z.iso.datetime(),

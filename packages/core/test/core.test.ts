@@ -1,7 +1,18 @@
 import { describe, expect, it } from "vitest";
-import type { AccountingVoucherProposal, PartyProposal } from "@tally-bridge/protocol";
+import type {
+  AccountingVoucherProposal,
+  AgentPolicy,
+  OperationKey,
+  OperationRule,
+  PartyProposal,
+} from "@tally-bridge/protocol";
 import {
   DEFAULT_WRITE_POLICY,
+  atLeastAsStrict,
+  policyChangeProblems,
+  roleOf,
+  seedPolicy,
+  stricter,
   Masters,
   checkAccountingVoucher,
   checkGstin,
@@ -279,6 +290,7 @@ describe("write policy", () => {
   };
   const v = (over: object = {}) => ({
     kind: "accountingVoucher" as const,
+    voucherClass: "receipt" as const,
     company: "Demo TEST",
     voucherType: "Receipt",
     amountPaise: 100,
@@ -289,7 +301,7 @@ describe("write policy", () => {
     expect(decideWrite(DEFAULT_WRITE_POLICY, v())).toMatchObject({ allowed: false, level: "off" });
   });
   it("allows only listed companies and voucher types, and only TEST companies in development", () => {
-    expect(decideWrite(on, v())).toEqual({ allowed: true, level: "direct" });
+    expect(decideWrite(on, v())).toEqual({ allowed: true, level: "direct", operation: "create:receipt" });
     expect(decideWrite(on, v({ company: "Other TEST" })).allowed).toBe(false);
     expect(decideWrite(on, v({ voucherType: "Payment" })).allowed).toBe(false);
     expect(decideWrite(on, v({ company: "Demo Live" })).allowed).toBe(false);
@@ -308,5 +320,62 @@ describe("write policy", () => {
     expect(
       decideWrite({ ...on, partyCreation: "off" }, { kind: "party", company: "Demo TEST" }).allowed,
     ).toBe(false);
+  });
+  describe("permission policy", () => {
+    const base = seedPolicy(on, "2026-12-05T00:00:00.000Z");
+    const withRule = (key: OperationKey, rule: OperationRule, user?: string): AgentPolicy =>
+      user
+        ? { ...base, users: { [user]: { [key]: rule } } }
+        : { ...base, operations: { ...base.operations, [key]: rule } };
+
+    it("is seeded from the local settings", () => {
+      expect(base.version).toBe(1);
+      expect(base.allowedVoucherTypes).toEqual(["Receipt"]);
+      expect(base.operations["create:sales"]).toEqual({ level: "direct", directCapPaise: null });
+      expect(seedPolicy({ ...on, partyCreation: "off" }).operations["create:party"].level).toBe("off");
+    });
+    it("levels other than Direct refuse until approvals exist", () => {
+      const p = withRule("create:receipt", { level: "approval", directCapPaise: null });
+      expect(decideWrite(on, v(), p)).toMatchObject({ allowed: false, level: "approval" });
+      const off = withRule("create:receipt", { level: "off", directCapPaise: null });
+      expect(decideWrite(on, v(), off)).toMatchObject({ allowed: false, level: "off" });
+      expect(decideWrite(on, v({ voucherClass: "payment" }), p).allowed).toBe(true);
+    });
+    it("personal rules only tighten", () => {
+      const p = withRule("create:receipt", { level: "direct", directCapPaise: 50 }, "user_member1");
+      expect(decideWrite(on, v({ userId: "user_member1" }), p).allowed).toBe(false);
+      expect(decideWrite(on, v({ userId: "user_other1" }), p).allowed).toBe(true);
+      const loose = { ...withRule("create:receipt", { level: "direct", directCapPaise: 50 }) };
+      loose.users = { user_member1: { "create:receipt": { level: "direct", directCapPaise: null } } };
+      expect(decideWrite(on, v({ amountPaise: 100, userId: "user_member1" }), loose).allowed).toBe(false);
+      const { version: _v, updatedAt: _u, updatedBy: _b, ...draft } = { ...loose, superAdmin: "user_admin1" };
+      expect(policyChangeProblems({ ...base, superAdmin: "user_admin1" }, draft, "user_admin1")).toEqual([
+        expect.stringContaining("looser"),
+      ]);
+    });
+    it("strictness order and caps", () => {
+      expect(
+        stricter({ level: "direct", directCapPaise: 10 }, { level: "direct", directCapPaise: null }),
+      ).toEqual({
+        level: "direct",
+        directCapPaise: 10,
+      });
+      expect(
+        stricter({ level: "off", directCapPaise: null }, { level: "approval", directCapPaise: null }).level,
+      ).toBe("off");
+      expect(
+        atLeastAsStrict({ level: "confirm", directCapPaise: null }, { level: "direct", directCapPaise: 5 }),
+      ).toBe(true);
+    });
+    it("only the Super Admin changes it, and can't hand the role over here", () => {
+      const current = { ...base, superAdmin: "user_admin1" };
+      const { version: _v, updatedAt: _u, updatedBy: _b, ...draft } = current;
+      expect(policyChangeProblems(current, draft, "user_admin1")).toEqual([]);
+      expect(policyChangeProblems(current, draft, "user_admin2")).toHaveLength(1);
+      expect(
+        policyChangeProblems(current, { ...draft, superAdmin: "user_admin2" }, "user_admin1"),
+      ).toHaveLength(1);
+      expect(roleOf(current, "user_admin1")).toBe("superAdmin");
+    });
   });
 });
