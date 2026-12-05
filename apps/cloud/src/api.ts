@@ -15,6 +15,7 @@ import type { AgentHub } from "./hub";
 import { AgentOfflineError, AgentTimeoutError } from "./hub";
 import { can, ROLES, StoreError, type CompanyMembership, type Role, type Store, type User } from "./store";
 import { RateLimiter } from "./security";
+import { EXPO_TOKEN } from "./push";
 
 declare global {
   // eslint-disable-next-line @typescript-eslint/no-namespace
@@ -289,6 +290,33 @@ export function createApi(store: Store, hub: AgentHub) {
     }
     res.json(out.data);
   };
+
+  /* ------------------------------------------------- push notifications (mobile) */
+
+  const PushTokenSchema = z.object({
+    token: z.string().regex(EXPO_TOKEN, "not an Expo push token"),
+    platform: z.enum(["ios", "android"]),
+  });
+  r.post(
+    "/companies/:companyId/push-tokens",
+    authed,
+    member(),
+    wrap(async (req, res) => {
+      const b = PushTokenSchema.parse(req.body);
+      await store.registerPushToken(req.membership!.companyId, req.user!.id, b.token, b.platform);
+      res.status(201).json({ ok: true });
+    }),
+  );
+  r.delete(
+    "/companies/:companyId/push-tokens",
+    authed,
+    member(),
+    wrap(async (req, res) => {
+      const b = PushTokenSchema.pick({ token: true }).parse(req.body);
+      await store.removePushToken(req.membership!.companyId, req.user!.id, b.token);
+      res.json({ ok: true });
+    }),
+  );
 
   r.post(
     "/companies/:companyId/devices/pair",

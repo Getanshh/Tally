@@ -63,6 +63,12 @@ export class AgentHub {
   constructor(
     private readonly store: Store,
     private readonly log: (m: string) => void = (m) => console.log(`[hub] ${m}`),
+    /** Approval events (who to notify, never Tally data), for push notifications. */
+    private readonly onApprovalEvent: (
+      companyId: string,
+      event: "approvalPending" | "approvalDecided",
+      userIds: string[],
+    ) => void = () => undefined,
   ) {}
 
   attach(server: Server): void {
@@ -143,6 +149,14 @@ export class AgentHub {
         if (Number.isInteger(v) && v > 0) live.info.policyVersion = v;
       } else if (m.type === "event" && m.event === "devicePaired") {
         live.info.pairingOpen = false;
+      } else if (m.type === "event" && (m.event === "approvalPending" || m.event === "approvalDecided")) {
+        const userIds = (m.detail ?? "")
+          .split(",")
+          .map((s) => s.trim())
+          .filter((s) => /^[A-Za-z0-9_-]{4,64}$/.test(s))
+          .slice(0, 50);
+        // Routed only within this agent's own company (rule 11).
+        if (userIds.length) this.onApprovalEvent(agent.companyId, m.event, userIds);
       }
     });
 

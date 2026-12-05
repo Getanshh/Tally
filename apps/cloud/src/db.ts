@@ -71,8 +71,13 @@ CREATE TABLE IF NOT EXISTS oauth_tokens (
   user_id text NOT NULL, company_id text NOT NULL, scopes text NOT NULL DEFAULT '', resource text,
   expires_at timestamptz NOT NULL, revoked boolean NOT NULL DEFAULT false, created_at timestamptz NOT NULL DEFAULT now());
 
+CREATE TABLE IF NOT EXISTS push_tokens (
+  token text PRIMARY KEY, company_id text NOT NULL REFERENCES companies(id), user_id text NOT NULL REFERENCES users(id),
+  platform text NOT NULL CHECK (platform IN ('ios','android')), created_at timestamptz NOT NULL DEFAULT now());
+CREATE INDEX IF NOT EXISTS push_by_user ON push_tokens (company_id, user_id);
+
 DO $$ DECLARE t text; BEGIN
-  FOREACH t IN ARRAY ARRAY['licences','memberships','agents','enrolment_codes','audit_events'] LOOP
+  FOREACH t IN ARRAY ARRAY['licences','memberships','agents','enrolment_codes','audit_events','push_tokens'] LOOP
     EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
     EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY', t);
     IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename = t AND policyname = 'company_isolation') THEN
@@ -89,6 +94,7 @@ DO $$ BEGIN
   END IF;
 END $$;
 GRANT SELECT, UPDATE ON companies TO app;
+GRANT DELETE ON push_tokens TO app;
 GRANT SELECT (id, email, name, status) ON users TO app;
 `;
 

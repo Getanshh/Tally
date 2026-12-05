@@ -12,6 +12,7 @@ import { AgentHub } from "./hub";
 import { TallyBridgeOAuth } from "./oauth";
 import { createMcpHandler } from "./mcp";
 import { createApi } from "./api";
+import { ExpoPushSender, NoPushSender, PUSH_TEXT, type PushSender } from "./push";
 
 export interface RunningCloud {
   url: string;
@@ -20,13 +21,42 @@ export interface RunningCloud {
   store: Store;
   hub: AgentHub;
   server: Server;
+  /** Push notifications sent or failed (counts only), for monitoring. */
+  pushStats: { sent: number; failed: number };
   close(): Promise<void>;
 }
 
-export async function startCloud(cfg: CloudConfig, opts: { quiet?: boolean } = {}): Promise<RunningCloud> {
+export async function startCloud(
+  cfg: CloudConfig,
+  opts: { quiet?: boolean; pushSender?: PushSender } = {},
+): Promise<RunningCloud> {
   const db = await openDb(cfg);
   const store = new Store(db, { trialDays: cfg.trialDays });
-  const hub = new AgentHub(store, opts.quiet ? () => undefined : undefined);
+  const log = opts.quiet ? () => undefined : (m: string) => console.log(`[hub] ${m}`);
+  const push: PushSender =
+    opts.pushSender ??
+    (cfg.push?.enabled ? new ExpoPushSender(cfg.push.expoAccessToken) : new NoPushSender());
+  const pushStats = { sent: 0, failed: 0 };
+  const notify = async (companyId: string, event: keyof typeof PUSH_TEXT, userIds: string[]) => {
+    const tokens = await store.pushTokensFor(companyId, userIds);
+    if (!tokens.length) return;
+    const { invalid } = await push.send(
+      tokens.map((to) => ({
+        to,
+        title: "TallyBridge",
+        body: PUSH_TEXT[event],
+        data: { companyId, screen: event === "approvalPending" ? "approvals" : "mine" },
+      })),
+    );
+    pushStats.sent += tokens.length - invalid.length;
+    await store.forgetPushTokens(companyId, invalid);
+  };
+  const hub = new AgentHub(store, log, (companyId, event, userIds) => {
+    notify(companyId, event, userIds).catch((err: unknown) => {
+      pushStats.failed++;
+      log(`push failed: ${err instanceof Error ? err.message : String(err)}`);
+    });
+  });
   const oauth = new TallyBridgeOAuth(db, store);
 
   const app = express();
@@ -90,6 +120,7 @@ export async function startCloud(cfg: CloudConfig, opts: { quiet?: boolean } = {
     store,
     hub,
     server,
+    pushStats,
     async close() {
       hub.close();
       server.closeAllConnections();

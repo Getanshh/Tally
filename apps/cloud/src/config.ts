@@ -9,6 +9,8 @@ export interface CloudConfig {
   /** Origins allowed to call the API from a browser (desktop app in dev, Electron later). */
   allowedOrigins: string[];
   trialDays: number;
+  /** Send push notifications through Expo (PUSH_ENABLED=true); EXPO_ACCESS_TOKEN if the project requires it. */
+  push?: { enabled: boolean; expoAccessToken: string | null };
 }
 
 export function configFromEnv(env: NodeJS.ProcessEnv = process.env): CloudConfig {
@@ -23,5 +25,6 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): CloudConfig
       .map((s) => s.trim())
       .filter(Boolean),
     trialDays: Number(env.TRIAL_DAYS ?? 30),
+    push: { enabled: env.PUSH_ENABLED === "true", expoAccessToken: env.EXPO_ACCESS_TOKEN?.trim() || null },
   };
 }

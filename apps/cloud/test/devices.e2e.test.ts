@@ -18,13 +18,15 @@ import { DEFAULT_CONNECTION } from "@tally-bridge/tally-client";
 import { startAgent, totpAt, type RunningAgent } from "@tally-bridge/agent";
 import type { AgentPolicy, SecureCall } from "@tally-bridge/protocol";
 import { startCloud, type RunningCloud } from "../src";
+import { PUSH_TEXT, type PushMessage } from "../src/push";
 
 const COMPANY = "Charliee TEST (Synthetic)";
 let cloud: RunningCloud;
 let tally: MockTally;
 let agent: RunningAgent;
 let A: { token: string; companyId: string; userId: string };
-let B: { token: string; companyId: string };
+let B: { token: string; companyId: string; userId: string };
+const pushed: PushMessage[] = [];
 let K: { token: string };
 
 const api = async (path: string, init: { token?: string; body?: unknown } = {}) => {
@@ -109,7 +111,15 @@ beforeAll(async () => {
       allowedOrigins: [],
       trialDays: 30,
     },
-    { quiet: true },
+    {
+      quiet: true,
+      pushSender: {
+        send: async (m) => {
+          pushed.push(...m);
+          return { invalid: m.filter((x) => x.to.includes("Gone")).map((x) => x.to) };
+        },
+      },
+    },
   );
   tally = await startMockTally({ fixturesDirs: [DEFAULT_FIXTURES_DIR] });
   const a = await api("/signup", {
@@ -124,7 +134,7 @@ beforeAll(async () => {
     body: { companyName: "Other Foods", name: "Bina", email: "b@example.com", password: "another pass 22" },
   });
   A = { token: a.body.token, companyId: a.body.companies[0].companyId, userId: a.body.user.id };
-  B = { token: b.body.token, companyId: b.body.companies[0].companyId };
+  B = { token: b.body.token, companyId: b.body.companies[0].companyId, userId: b.body.user.id };
   await api(`/companies/${A.companyId}/members`, {
     token: A.token,
     body: { email: "k@example.com", name: "K", role: "user", password: "ketan pass 123" },
@@ -238,5 +248,57 @@ describe("pairing and the encrypted channel through the cloud", () => {
     const own = await new App(B.token, B.companyId).init();
     expect((await own.pair("TBP-AAAA-BBBB-CCCC", agentKey)).status).toBe(503);
     expect(agent.history.list({ limit: 200 }).length).toBe(before);
+  });
+});
+
+describe("push notifications to the mobile app", () => {
+  const tok = (s: string) => `ExponentPushToken[${s.padEnd(22, "x")}]`;
+  const register = (token: string, companyId: string, push: string) =>
+    api(`/companies/${companyId}/push-tokens`, { token, body: { token: push, platform: "android" } });
+  const settle = () => new Promise((r) => setTimeout(r, 300));
+
+  it("registers tokens only for members, in their own company", async () => {
+    expect((await register(A.token, A.companyId, tok("ownerPhone"))).status).toBe(201);
+    expect((await register(B.token, B.companyId, tok("binaPhone"))).status).toBe(201);
+    expect((await register(B.token, A.companyId, tok("binaSneaky"))).status).toBe(404);
+    expect((await register(A.token, A.companyId, "not-a-token")).status).toBe(400);
+  });
+
+  it("sends a fixed message with no Tally data, only to members of the agent's company", async () => {
+    pushed.length = 0;
+    // The agent names who should look; a user ID from another company is ignored (rule 11).
+    agent.connection.event("approvalPending", `${A.userId},${B.userId}`);
+    await settle();
+    expect(pushed).toEqual([
+      {
+        to: tok("ownerPhone"),
+        title: "TallyBridge",
+        body: PUSH_TEXT.approvalPending,
+        data: { companyId: A.companyId, screen: "approvals" },
+      },
+    ]);
+  });
+
+  it("forgets tokens the push service says are gone, and removed tokens get nothing", async () => {
+    await register(A.token, A.companyId, tok("ownerGone"));
+    pushed.length = 0;
+    agent.connection.event("approvalDecided", A.userId);
+    await settle();
+    expect(pushed.map((p) => p.to).sort()).toEqual([tok("ownerGone"), tok("ownerPhone")].sort());
+    pushed.length = 0;
+    agent.connection.event("approvalDecided", A.userId);
+    await settle();
+    expect(pushed.map((p) => p.to)).toEqual([tok("ownerPhone")]);
+
+    const del = await fetch(`http://localhost:${cloud.port}/api/companies/${A.companyId}/push-tokens`, {
+      method: "DELETE",
+      headers: { "content-type": "application/json", authorization: `Bearer ${A.token}` },
+      body: JSON.stringify({ token: tok("ownerPhone") }),
+    });
+    expect(del.status).toBe(200);
+    pushed.length = 0;
+    agent.connection.event("approvalDecided", A.userId);
+    await settle();
+    expect(pushed).toEqual([]);
   });
 });

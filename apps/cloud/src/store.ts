@@ -357,6 +357,49 @@ export class Store {
     await this.audit(companyId, by, "agent.revoked", { agentId });
   }
 
+  /* ----------------------------------------------------------- push tokens */
+
+  /** One phone's push token, for one person in one company (a token moves if re-registered). */
+  async registerPushToken(companyId: string, userId: string, token: string, platform: "ios" | "android") {
+    // A token is unique worldwide: drop it from whichever company had it (system scope), then add.
+    await this.db.systemTx((q) => q.query("DELETE FROM push_tokens WHERE token = $1", [token]));
+    await this.db.company(companyId, (q) =>
+      q.query("INSERT INTO push_tokens (token, company_id, user_id, platform) VALUES ($1,$2,$3,$4)", [
+        token,
+        companyId,
+        userId,
+        platform,
+      ]),
+    );
+  }
+
+  async removePushToken(companyId: string, userId: string, token: string): Promise<void> {
+    await this.db.company(companyId, (q) =>
+      q.query("DELETE FROM push_tokens WHERE token = $1 AND user_id = $2", [token, userId]),
+    );
+  }
+
+  async forgetPushTokens(companyId: string, tokens: string[]): Promise<void> {
+    if (!tokens.length) return;
+    await this.db.company(companyId, (q) =>
+      q.query("DELETE FROM push_tokens WHERE token = ANY($1)", [tokens]),
+    );
+  }
+
+  /** Tokens of these people, only if they are active members of this company. */
+  async pushTokensFor(companyId: string, userIds: string[]): Promise<string[]> {
+    if (!userIds.length) return [];
+    const rows = await this.db.company(companyId, (q) =>
+      q.query<{ token: string }>(
+        `SELECT p.token FROM push_tokens p
+         JOIN memberships m ON m.company_id = p.company_id AND m.user_id = p.user_id AND m.status = 'active'
+         WHERE p.user_id = ANY($1)`,
+        [userIds],
+      ),
+    );
+    return rows.map((r) => r.token);
+  }
+
   /* ----------------------------------------------------------------- audit */
 
   /** Cloud-side log: who did what, never Tally data (safety rule 13). */
