@@ -4,3 +4,7 @@ packages:
   - "scripts"
 onlyBuiltDependencies:
   - esbuild
+overrides:
+  # Security fixes for transitive dependencies (see docs/SECURITY-REVIEW.md, "Dependencies").
+  cross-spawn@>=7.0.0 <7.1.1: 7.1.1
+  uuid@<11.1.1: 11.1.1

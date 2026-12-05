@@ -10,6 +10,9 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { startCloud, type RunningCloud } from "../src";
 import { licenceState, LICENCE_GRACE_DAYS } from "../src/store";
+import WebSocket from "ws";
+import { startAgent } from "@tally-bridge/agent";
+import { DEFAULT_CONNECTION } from "@tally-bridge/tally-client";
 
 const redirect = "http://localhost:6274/callback";
 const OPERATOR_TOKEN = randomBytes(24).toString("base64url");
@@ -364,5 +367,57 @@ describe("monitoring", () => {
     expect(text).toContain('tallybridge_http_responses_total{group="api",class="2xx"}');
     expect(text).not.toContain("TEST Co");
     expect(text).not.toContain("@example.com");
+  });
+});
+
+describe("headers", () => {
+  it("no page can be framed and pages run no scripts", async () => {
+    const res = await fetch(`${cloud.url}/health`);
+    expect(res.headers.get("x-frame-options")).toBe("DENY");
+    expect(res.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
+    expect(res.headers.get("content-security-policy")).not.toContain("script-src");
+    const op = await fetch(`${cloud.url}/operator`);
+    expect(op.headers.get("content-security-policy")).toContain("script-src 'unsafe-inline'");
+  });
+});
+
+describe("agent connections", () => {
+  const upgrade = (headers: Record<string, string>) =>
+    new Promise<number>((resolve) => {
+      const ws = new WebSocket(`${cloud.url.replace("http", "ws")}/agent`, { headers });
+      ws.on("unexpected-response", (req, res) => {
+        resolve(res.statusCode ?? 0);
+        req.destroy();
+      });
+      ws.on("open", () => {
+        resolve(101);
+        ws.close();
+      });
+      ws.on("error", () => undefined);
+    });
+  it("no WebSocket without a valid agent token", async () => {
+    expect(await upgrade({})).toBe(401);
+    expect(await upgrade({ authorization: `Bearer ${"x".repeat(43)}` })).toBe(401);
+  });
+  it("an agent with a refused token stops and says so, instead of retrying", async () => {
+    const logs: string[] = [];
+    const agent = await startAgent({
+      cloudUrl: cloud.url,
+      token: "y".repeat(43),
+      agentId: "agt_nobody",
+      companyId: "cmp_nobody",
+      historyPath: ":memory:",
+      tally: { ...DEFAULT_CONNECTION, port: 1, readRetries: 0 },
+      log: (m) => logs.push(m),
+    });
+    try {
+      for (let i = 0; i < 50 && agent.connection.state !== "rejected"; i++)
+        await new Promise((r) => setTimeout(r, 100));
+      expect(agent.connection.state).toBe("rejected");
+      expect(logs.join("\n")).toContain("Enrol the agent again");
+      expect(logs.join("\n")).not.toContain("retrying");
+    } finally {
+      agent.stop();
+    }
   });
 });

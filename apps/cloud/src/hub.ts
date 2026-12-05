@@ -77,17 +77,27 @@ export class AgentHub {
   attach(server: Server): void {
     server.on("upgrade", (req: IncomingMessage, socket: Duplex, head: Buffer) => {
       if (!req.url?.startsWith("/agent")) return;
-      this.wss.handleUpgrade(req, socket, head, (ws) => void this.onConnection(ws, req));
+      // The agent's token is checked before the WebSocket is accepted: nobody else gets a socket
+      // to send (large) frames on.
+      const token = /^Bearer (.+)$/.exec(req.headers.authorization ?? "")?.[1];
+      const refuse = () => {
+        socket.end("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+      };
+      if (!token) return refuse();
+      this.store
+        .agentForToken(token)
+        .then((agent) => {
+          if (!agent) return refuse();
+          this.wss.handleUpgrade(req, socket, head, (ws) => void this.onConnection(ws, agent));
+        })
+        .catch(() => socket.destroy());
     });
   }
 
-  private async onConnection(ws: WebSocket, req: IncomingMessage): Promise<void> {
-    const token = /^Bearer (.+)$/.exec(req.headers.authorization ?? "")?.[1];
-    const agent = token ? await this.store.agentForToken(token) : null;
-    if (!agent) {
-      ws.close(CLOSE_UNAUTHORISED, "invalid or revoked agent token");
-      return;
-    }
+  private async onConnection(
+    ws: WebSocket,
+    agent: NonNullable<Awaited<ReturnType<Store["agentForToken"]>>>,
+  ): Promise<void> {
     let live: Live | null = null;
     const helloTimer = setTimeout(() => ws.close(4400, "no hello"), 10_000);
 

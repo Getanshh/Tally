@@ -75,6 +75,13 @@ export class AgentConnection {
     const url = `${this.opts.cloudUrl.replace(/^http/, "ws").replace(/\/$/, "")}/agent`;
     const ws = new WebSocket(url, { headers: { authorization: `Bearer ${this.opts.token}` } });
     this.ws = ws;
+    // The cloud checks the token before accepting the WebSocket: a refused token is an HTTP 401.
+    // (With this listener, ws emits no "close": we decide here.)
+    ws.on("unexpected-response", (req, res) => {
+      req.destroy();
+      if (res.statusCode === 401) this.rejected();
+      else this.retry(`the cloud answered HTTP ${res.statusCode}`);
+    });
 
     ws.on("open", async () => {
       this.attempt = 0;
@@ -128,18 +135,23 @@ export class AgentConnection {
 
     ws.on("close", (code) => {
       if (this.heartbeat) clearInterval(this.heartbeat);
-      if (code === CLOSE_UNAUTHORISED) {
-        this.state = "rejected";
-        this.log("The cloud rejected this agent's token (revoked or invalid). Enrol the agent again.");
-        return;
-      }
-      if (this.stopped) return;
-      this.state = "offline";
-      const delay = Math.min(60_000, 1000 * 2 ** this.attempt++);
-      this.log(`Disconnected (code ${code}); retrying in ${Math.round(delay / 1000)} s.`);
-      this.retryTimer = setTimeout(() => this.connect(), delay);
+      if (code === CLOSE_UNAUTHORISED) return this.rejected();
+      this.retry(`code ${code}`);
     });
 
     ws.on("error", (err) => this.log(`Connection error: ${err.message}`));
+  }
+
+  private rejected(): void {
+    this.state = "rejected";
+    this.log("The cloud rejected this agent's token (revoked or invalid). Enrol the agent again.");
+  }
+
+  private retry(why: string): void {
+    if (this.stopped) return;
+    this.state = "offline";
+    const delay = Math.min(60_000, 1000 * 2 ** this.attempt++);
+    this.log(`Disconnected (${why}); retrying in ${Math.round(delay / 1000)} s.`);
+    this.retryTimer = setTimeout(() => this.connect(), delay);
   }
 }

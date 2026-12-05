@@ -146,8 +146,9 @@ Built and bundled here (TypeScript and Metro) but never run on a phone.
 ### Packaging (Phase 5 step 2)
 
 The agent executable was built and run here on Linux (enrolled, connected, answered through the
-cloud, token sealed on disk). The Windows pieces run in CI on a Windows runner (`package.yml`) but
-not yet on a real Tally computer.
+cloud, token sealed on disk). In CI on GitHub's Windows Server runner (`package.yml`): the real-DPAPI
+test passed, the Windows executable started and protected its data key with DPAPI, the agent
+installer compiled and the desktop installer built. None of it has run on a real Tally computer yet.
 
 | #   | Item                                                                                                                                                                       | Where                                           | How to confirm                                                                                                                    | Status |
 | --- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- | ------ |

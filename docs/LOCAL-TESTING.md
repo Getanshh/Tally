@@ -1,10 +1,15 @@
-# Testing TallyBridge locally (Phase 1, step 1)
+# Testing TallyBridge (all phases)
 
-What runs: the **cloud** (with an embedded database), the **desktop app** (in your browser for
-now), the **agent**, and either a **pretend Tally** with invented data or your **real TallyPrime**
-with the TEST company. Everything runs on your own computer; nothing is deployed.
+What runs: the **cloud** (with an embedded database), the **desktop app** (in your browser, or the
+Windows app from section K), the **agent**, and either a **pretend Tally** with invented data or
+your **real TallyPrime** with the TEST company. Everything runs on your own computer; nothing is
+deployed.
 
-Everything here is **read-only**: the agent refuses every write to Tally in this phase.
+Writing to Tally is **off** until you switch it on at the agent (section E), and then only for the
+TEST company. Never put the live company ("Baijay International Private Limited") in
+`WRITE_ALLOWED_COMPANIES`.
+
+A short checklist of everything to try is at the end: **Test plan**.
 
 ## One-time setup
 
@@ -227,9 +232,76 @@ Things to know:
   them on but can't read or change them, and the agent keeps the authenticator secrets itself.
 - Each 6-digit code works once. Five wrong codes in a row lock that person out for 15 minutes.
 - Pairing is per browser. Clearing the browser's site data forgets the pairing; pair again with a new code.
-- Levels **Confirm** and **Approval** can be chosen already, but entries at those levels are refused
-  until the Approval Centre arrives (Phase 3).
+- Entries at levels **Confirm** and **Approval** go to the Approval Centre (section G).
 - Your phone's clock must be right: authenticator codes depend on it.
+
+## G. Approvals, corrections, cancellations and deletions (Phase 3)
+
+1. In **Permissions**, set **Receipts** to **Approval** (or **Confirm**), save with your code.
+2. Add a second person in **Users** (role Admin), sign in as them in another browser (or a private
+   window), pair that browser in **Devices** with a code you make for them, and set up their
+   authenticator.
+3. As the first person, ask Claude for a receipt and say "yes, post it". It doesn't go to Tally: it
+   waits in **Approvals** (the sidebar shows a count; allow browser notifications for a pop-up).
+4. As the second person, open **Approvals**, check the preview and **Approve** with your code. The
+   agent re-checks everything, posts and reads it back. Nobody can approve their own request.
+5. Above the second-approval amount, two different people must approve.
+6. Changes to what is already in Tally always need approval: ask Claude to _"correct receipt
+   (number) of 1 December 2026: amount 12,000"_, _"cancel …"_ or _"delete …"_ (delete: Super Admin
+   only). If someone changed the voucher in Tally since, the request is refused. The full "before"
+   is kept in **Activity** (the history).
+7. Change a party's GSTIN through Claude: _"change the GSTIN of (party) to …"_ (Approval).
+
+Check in Tally after each step (VERIFY W-items for changes).
+
+## H. Import from a file (Phase 4)
+
+1. **Import**: pick receipts and payments, sales invoices or new parties and **Download the … template**. It
+   opens in Excel (Verdana); the first data row is an example: replace it.
+2. Fill in a few rows for the TEST company (exact ledger, item and godown names; dates like
+   01-12-2026), save as .xlsx or .csv.
+3. Choose your file, then **Check … with Tally**. Each row gets a preview or a reason (with suggested names).
+4. Tick the rows to post, **Post … ticked entries**, then **Yes, post them**. Rows at Confirm/Approval level go to Approvals.
+   Each row is read back from Tally and gets its own line in Activity.
+
+## I. Reports (Phase 4)
+
+**Reports** in the app, or ask Claude (_"trial balance as of today"_, _"outstanding receivables
+with ageing"_, _"sales register for December"_, _"GST summary for November"_). Compare each with
+the same report in TallyPrime (VERIFY R20–R24). **Download Excel** gives a Verdana workbook.
+
+## J. The phone app (Phase 3)
+
+The phone app needs a development build (see `apps/mobile/README.md`): on Android,
+`cd apps\mobile`, then `npx expo run:android` with the phone connected (USB debugging), and
+`EXPO_PUBLIC_CLOUD_URL` set to your computer's address on the Wi-Fi (e.g. `http://192.168.1.20:8787`).
+Sign in, pair the phone in **This phone** with a code made in the desktop app (Devices → Super
+Admin → make pairing code), then approve a waiting request with your authenticator. Push
+notifications need an Expo project (`eas init`) and `PUSH_ENABLED=true` on the cloud (VERIFY M1–M5).
+**This phone → Delete my account…** is the in-app account deletion the stores require.
+
+## K. The Windows installers (Phase 5)
+
+GitHub builds them on every packaging change (Actions → **Package** → the latest run → Artifacts):
+
+- **tallybridge-agent-windows**: `TallyBridge-Agent-Setup-x.y.z.exe`. On the Tally computer, run
+  it as administrator, type the enrolment code from **Connect** and the TallyBridge address (your
+  computer's address while testing). It installs the "TallyBridge Agent" Windows service and shows
+  the first pairing code. Settings are in `C:\ProgramData\TallyBridge\agent\agent.env`; writing
+  stays off until you set `TALLY_WRITE_ENABLED=true` and the TEST company there, then restart the
+  service (`services.msc`). Check VERIFY P1–P4.
+- **tallybridge-desktop-windows**: `TallyBridge-Setup-x.y.z.exe`, the desktop app as a Windows app.
+  Builds made without a code-signing certificate show a SmartScreen warning ("More info → Run
+  anyway"). It talks to the address it was built for (`TALLYBRIDGE_CLOUD_URL` repository variable).
+
+## L. Licence and account (Phase 5)
+
+- The **Dashboard** shows the licence. To try the banners, run the cloud with an operator token
+  (see `docs/DEPLOY.md`, `OPERATOR_TOKEN_SHA256`), open http://localhost:8787/operator, and set
+  the company's expiry to a past date (grace banner, everything still works) or more than 7 days
+  ago, or **suspended** (Claude and the app stop with a plain message; nothing reaches Tally).
+- **Account**: delete the company (Super Admin) or your own account, with your password. Tally and
+  the agent's history are not touched.
 
 ## Starting over
 
@@ -238,9 +310,33 @@ Stop everything (Ctrl+C in both windows), then delete the `data` and `agent-data
 the agent's key, paired devices, authenticators and permissions; each browser then needs to pair again
 (Devices → Forget, then pair).
 
-## What isn't in this step yet
+## Test plan
 
-Purchase invoices without a purchase order and receipt notes (W23); items that track batches;
-approvals (the Confirm and Approval levels); modify, cancel and delete. Also still to come: the Windows app wrapper and
-installer, the mobile app, encrypted backup of the agent's history, the central Super Admin portal for
-our company, and deployment.
+Tick as you go; write down anything that differs.
+
+| #   | Try                                                                                      | Section |
+| --- | ---------------------------------------------------------------------------------------- | ------- |
+| 1   | Pretend Tally: dashboard green, Check Tally, Activity, Users                             | A       |
+| 2   | Real TEST company: status and a ledger balance through Claude Desktop                    | B, C    |
+| 3   | Receipt, payment, contra, journal: preview, post, read-back, check in Tally              | E       |
+| 4   | Sales invoice (rate from price level, GST, HSN), credit note, sales order                | E       |
+| 5   | Purchase order, purchase invoice against it, debit note                                  | E       |
+| 6   | New party (refused when a similar name or the same GSTIN exists)                         | E       |
+| 7   | Pairing, authenticator, backup code, permission change with your code                    | F       |
+| 8   | Approval by a second person; two approvers above the threshold; can't approve your own   | G       |
+| 9   | Correct, cancel and delete a TEST voucher with approval; refused after a change in Tally | G       |
+| 10  | Import: template, check, post ticked rows                                                | H       |
+| 11  | Reports match TallyPrime; Excel download in Verdana                                      | I       |
+| 12  | Phone: pair, approve with a code, push notification                                      | J       |
+| 13  | Windows agent installer: service runs after a reboot, pairing code shown, writing off    | K       |
+| 14  | Windows desktop app: sign in, Approvals, notifications                                   | K       |
+| 15  | Licence grace and expiry; account and company deletion                                   | L       |
+
+## What still needs real accounts or hardware
+
+Store listings (Microsoft Partner Center, Google Play Console, Apple Developer), code-signing
+certificates, push credentials (Expo, APNs), a production deployment (domain, TLS, managed
+PostgreSQL) and a real Tally computer and phones: see `docs/STORE-CHECKLISTS.md`,
+`docs/DEPLOY.md` and `docs/VERIFY.md`. Not built: delivery and receipt notes, stock journals, items
+with batches, purchase invoices without a PO (W23), several cloud instances, and an encrypted
+backup of the agent's history to the cloud.

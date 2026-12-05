@@ -71,6 +71,16 @@ export async function startCloud(
   app.use((req: Request, res: Response, next: NextFunction) => {
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Referrer-Policy", "no-referrer");
+    // No page of ours may be framed (the Claude sign-in and consent pages above all), and pages
+    // run no scripts. The operator page sets its own policy. No form-action: the consent form
+    // must be able to redirect back to Claude.
+    res.setHeader("X-Frame-Options", "DENY");
+    res.setHeader(
+      "Content-Security-Policy",
+      "default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'none'; base-uri 'none'",
+    );
+    if (cfg.publicUrl.startsWith("https://"))
+      res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
     const origin = req.headers.origin;
     if (origin && cfg.allowedOrigins.includes(origin)) {
       res.setHeader("Access-Control-Allow-Origin", origin);
