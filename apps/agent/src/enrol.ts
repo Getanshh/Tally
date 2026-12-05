@@ -1,7 +1,7 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { existsSync } from "node:fs";
 import { hostname } from "node:os";
 import { z } from "zod";
+import { readSealedJson, Sealer, writeSealedJson } from "./protect";
 
 export const AgentIdentitySchema = z.object({
   agentId: z.string(),
@@ -25,17 +25,16 @@ export async function enrol(cloudUrl: string, code: string, version: string): Pr
   return AgentIdentitySchema.parse({ ...body, cloudUrl });
 }
 
-export function saveIdentity(path: string, id: AgentIdentity): void {
-  mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, JSON.stringify(id, null, 2), { encoding: "utf8", mode: 0o600 });
-  try {
-    chmodSync(path, 0o600);
-  } catch {
-    /* Windows: ACLs apply instead */
-  }
+/** The identity (with the agent's cloud token) is sealed under the data key (protect.ts). */
+export function saveIdentity(path: string, id: AgentIdentity, sealer: Sealer = Sealer.none()): void {
+  writeSealedJson(path, id, sealer);
 }
 
-export function loadIdentity(path: string): AgentIdentity | null {
+/** Loads the identity; one saved in the clear by an older agent is sealed again straight away. */
+export function loadIdentity(path: string, sealer: Sealer = Sealer.none()): AgentIdentity | null {
   if (!existsSync(path)) return null;
-  return AgentIdentitySchema.parse(JSON.parse(readFileSync(path, "utf8")));
+  const { value, wasPlain } = readSealedJson(path, sealer);
+  const id = AgentIdentitySchema.parse(value);
+  if (wasPlain && sealer.kind !== "none") saveIdentity(path, id, sealer);
+  return id;
 }

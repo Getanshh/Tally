@@ -3,9 +3,9 @@
  * secrets and backup codes, the permission policy, and seen message nonces. None of it ever goes
  * to the cloud (D26, safety rules 1 and 12).
  *
- * Limit, stated plainly: authenticator secrets are kept in this SQLite file as they are, protected
- * by the Tally computer's own access control. VERIFY-ON-TALLY: protect them with Windows DPAPI
- * when the agent becomes a Windows service (Phase 5).
+ * Authenticator secrets are sealed under the agent's data key (protect.ts: DPAPI on Windows);
+ * backup codes are stored only as salted hashes. Secrets written by an older agent are sealed the
+ * first time this version opens the file.
  */
 import { randomBytes } from "node:crypto";
 import { newPairingCode } from "@tally-bridge/crypto";
@@ -16,6 +16,7 @@ import {
   type PolicyDraft,
 } from "@tally-bridge/protocol";
 import { openSqlite, type SqliteDb } from "./history";
+import { Sealer } from "./protect";
 import { hashBackupCode, matchTotp, newBackupCode, newTotpSecret, normalizeBackupCode } from "./totp";
 
 /** Pairing codes made on the Tally computer last longer than ones issued from the app. */
@@ -87,6 +88,7 @@ export class SecurityStore {
   private constructor(
     private readonly db: SqliteDb,
     private readonly now: () => number,
+    private readonly sealer: Sealer,
   ) {
     db.exec(`PRAGMA busy_timeout = 5000`);
     db.exec(`CREATE TABLE IF NOT EXISTS devices (
@@ -104,11 +106,35 @@ export class SecurityStore {
       version INTEGER PRIMARY KEY, json TEXT NOT NULL, at TEXT NOT NULL, by TEXT NOT NULL)`);
     db.exec(`CREATE TABLE IF NOT EXISTS nonces (nonce TEXT PRIMARY KEY, seen_at INTEGER NOT NULL)`);
     db.exec(`CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`);
+    this.sealOldSecrets();
   }
 
-  /** `path` = a file, or ":memory:" for tests. `now` can be fixed in tests. */
-  static async open(path: string, now: () => number = Date.now): Promise<SecurityStore> {
-    return new SecurityStore(await openSqlite(path), now);
+  /** Seal authenticator secrets left in the clear by an agent before Phase 5. */
+  private sealOldSecrets(): void {
+    if (this.sealer.kind === "none") return;
+    const rows = this.db.prepare("SELECT user_id, secret, pending_secret FROM authenticators").all() as Pick<
+      AuthRow,
+      "user_id" | "secret" | "pending_secret"
+    >[];
+    for (const r of rows) {
+      const fix = (v: string | null) => (v && !this.sealer.isSealed(v) ? this.sealer.seal(v) : v);
+      if (fix(r.secret) !== r.secret || fix(r.pending_secret) !== r.pending_secret)
+        this.db
+          .prepare("UPDATE authenticators SET secret = ?, pending_secret = ? WHERE user_id = ?")
+          .run(fix(r.secret), fix(r.pending_secret), r.user_id);
+    }
+  }
+
+  /**
+   * `path` = a file, or ":memory:" for tests. `now` can be fixed in tests. `sealer` seals the
+   * authenticator secrets (the agent passes its data key; tests may leave it out).
+   */
+  static async open(
+    path: string,
+    now: () => number = Date.now,
+    sealer: Sealer = Sealer.none(),
+  ): Promise<SecurityStore> {
+    return new SecurityStore(await openSqlite(path), now, sealer);
   }
 
   close(): void {
@@ -302,7 +328,7 @@ export class SecurityStore {
         `INSERT INTO authenticators (user_id, pending_secret) VALUES (?, ?)
          ON CONFLICT(user_id) DO UPDATE SET pending_secret = excluded.pending_secret`,
       )
-      .run(userId, secret);
+      .run(userId, this.sealer.seal(secret));
     return secret;
   }
 
@@ -340,7 +366,7 @@ export class SecurityStore {
     if (lock) return lock;
     if (!a?.pending_secret)
       return { ok: false, reason: "NOT_ENROLLED", message: "Start setting up the authenticator first." };
-    const step = matchTotp(a.pending_secret, code, this.now(), null);
+    const step = matchTotp(this.sealer.open(a.pending_secret), code, this.now(), null);
     if (step === null) return this.failed(userId);
     this.db
       .prepare(
@@ -368,7 +394,7 @@ export class SecurityStore {
         reason: "NOT_ENROLLED",
         message: "Set up your authenticator first (Devices → Authenticator).",
       };
-    const step = matchTotp(a.secret, code, this.now(), a.last_step);
+    const step = matchTotp(this.sealer.open(a.secret), code, this.now(), a.last_step);
     if (step === null) return this.failed(userId);
     this.db
       .prepare("UPDATE authenticators SET last_step = ?, failures = 0, locked_until = NULL WHERE user_id = ?")

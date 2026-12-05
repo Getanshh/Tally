@@ -1,0 +1,11 @@
+TallyBridge agent: third-party software
+
+The agent executable contains the Node.js runtime (https://nodejs.org), licensed under the MIT
+licence and the licences of its bundled dependencies, listed at
+https://github.com/nodejs/node/blob/main/LICENSE.
+
+It also contains these open-source packages (MIT licence unless stated): ws, zod, and the
+TallyBridge packages in this repository. Their licence texts are appended to agent.cjs at build
+time ("legal comments").
+
+The Windows service wrapper is WinSW (https://github.com/winsw/winsw), MIT licence.
