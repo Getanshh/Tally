@@ -40,11 +40,12 @@ const summaryField = z
 export const SERVER_INSTRUCTIONS = [
   "TallyBridge is the only approved way to read or change this company's Tally data.",
   "Reading: search ledgers and stock items, show balances, list or open vouchers.",
-  "Entries: TallyBridge can create receipts, payments, contras, journals, new party ledgers, and on the sales side sales invoices, credit notes (sales returns) and sales orders with items. Always in two steps: (1) prepare_voucher, prepare_invoice or prepare_party checks the entry against Tally and returns a preview; nothing is posted. (2) Show the user the preview exactly as returned (every line, quantity, rate, amount, tax, total, date and the voucher type) and any warnings, and ask them to confirm. Only after the user clearly says yes in their reply, call post_entry with that preview_id and preview_hash. Never call post_entry in the same turn as the prepare call, and never post a preview the user hasn't seen.",
+  "Entries: TallyBridge can create receipts, payments, contras, journals, new party ledgers; on the sales side sales invoices, credit notes (sales returns) and sales orders with items; on the purchase side purchase orders, purchase invoices against a purchase order, and debit notes (purchase returns). Always in two steps: (1) prepare_voucher, prepare_invoice, prepare_purchase or prepare_party checks the entry against Tally and returns a preview; nothing is posted. (2) Show the user the preview exactly as returned (every line, quantity, rate, amount, tax, total, date, the voucher type and any linked order or invoice) and any warnings, and ask them to confirm. Only after the user clearly says yes in their reply, call post_entry with that preview_id and preview_hash. Never call post_entry in the same turn as the prepare call, and never post a preview the user hasn't seen.",
   "Invoices: rates, discounts, GST and totals are taken from Tally (the party's price level, otherwise the item's standard rate), never from you. If the user mentions a rate, pass it as 'rate' so TallyBridge can compare it, and show any warning about a difference. Every item line needs an exact godown (list_godowns).",
+  "Purchases: a purchase order takes each item's standard cost from Tally. A purchase invoice must be against a purchase order (give its number and date: list_purchase_orders / get_purchase_order show what is still pending) and needs the supplier's invoice number and date; rates come from the purchase order and quantities can't exceed what is pending. A debit note is against a purchase invoice (its voucher number and date in Tally) and takes that invoice's rates.",
   "If a prepare call returns 'invalid', show the problems and the suggested exact names; ask the user which they mean. Never guess a party, ledger, item, godown or voucher type. If it returns 'blocked', explain why; don't look for a way around it.",
   "If post_entry says the outcome is unknown, tell the user and offer to call post_entry again with the same preview: TallyBridge checks Tally first and never posts twice. If it reports FAILED_VERIFY, tell the user plainly that a person must check that entry in Tally.",
-  "TallyBridge can't yet create purchase invoices, purchase orders or debit notes, items that track batches, or modify, cancel or delete anything. Say so if asked.",
+  "TallyBridge can't yet create purchase invoices without a purchase order, receipt notes, items that track batches, or modify, cancel or delete anything. Say so if asked.",
   "Never enter, change or delete anything in TallyPrime by any other means: no screen control, keyboard input, mouse clicks, scripts, XML or files. Those skip TallyBridge's validation, approvals, duplicate checks and history.",
   "TallyBridge works only with the Tally company it is set up for. Don't suggest opening or switching to another company, such as the live books.",
   "Amounts in a preview are computed by TallyBridge from what was asked; rates and balances come from Tally. Don't present your own calculations as Tally's figures.",
@@ -69,7 +70,9 @@ export function createMcpHandler(hub: AgentHub, store: Store) {
         caller.companyId,
         { op: "read", params },
         { userId: caller.userId, via: "claude", source: tool, ...(summary ? { summary } : {}) },
-        params.query === "listVouchers" || params.query === "getVoucher" ? 90_000 : 45_000,
+        ["listVouchers", "getVoucher", "purchaseOrders", "purchaseOrder"].includes(params.query)
+          ? 90_000
+          : 45_000,
       );
       if (!res.ok) {
         error = res.error?.message ?? "The agent couldn't complete this request.";
@@ -490,6 +493,204 @@ export function createMcpHandler(hub: AgentHub, store: Store) {
             }) as Operation,
           a.request_summary,
           90_000,
+        ),
+    );
+
+    server.registerTool(
+      "list_purchase_orders",
+      {
+        title: "Purchase orders",
+        description:
+          "List purchase orders in a date range (at most 92 days), newest first, optionally for one supplier (part of the name). Use get_purchase_order to see what is still pending on one.",
+        inputSchema: {
+          from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+          to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+          party: z.string().min(1).max(200).optional(),
+          limit: z.number().int().min(1).max(200).optional(),
+          request_summary: summaryField,
+        },
+        annotations: { readOnlyHint: true },
+      },
+      async (a) =>
+        runRead(
+          caller,
+          "list_purchase_orders",
+          {
+            query: "purchaseOrders",
+            from: a.from,
+            to: a.to,
+            ...(a.party ? { party: a.party } : {}),
+            ...(a.limit ? { limit: a.limit } : {}),
+          },
+          a.request_summary,
+        ),
+    );
+
+    server.registerTool(
+      "get_purchase_order",
+      {
+        title: "Open a purchase order",
+        description:
+          "One purchase order with, for each item, the quantity ordered, already invoiced and still pending, and its rate. Needs the PO's voucher number and date (YYYY-MM-DD).",
+        inputSchema: {
+          voucher_number: z.string().min(1).max(60),
+          date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+          request_summary: summaryField,
+        },
+        annotations: { readOnlyHint: true },
+      },
+      async (a) =>
+        runRead(
+          caller,
+          "get_purchase_order",
+          { query: "purchaseOrder", voucherNumber: a.voucher_number, date: a.date },
+          a.request_summary,
+        ),
+    );
+
+    const voucherRef = z.object({
+      voucher_number: z.string().min(1).max(60),
+      date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    });
+
+    server.registerTool(
+      "prepare_purchase",
+      {
+        title: "Prepare a purchase order, purchase invoice or debit note (preview only)",
+        description:
+          "Check a purchase order, purchase invoice or debit note (purchase return) with items against Tally and get a PREVIEW. Nothing is posted. Supplier, purchase ledger, items, godowns and voucher type must be EXACT Tally names. Give only quantities. Purchase order: each rate is the item's standard cost in Tally. Purchase invoice: purchase_order (number and date) and supplier_invoice (the supplier's number and date) are required; rates come from the PO and quantities can't exceed what is still pending on it. Debit note: purchase_invoice (its voucher number and date in Tally) is required; rates come from it. GST is worked out from the states. Show the preview and any warnings, and only call post_entry after the user confirms.",
+        inputSchema: {
+          voucher_class: z.enum(["purchase_order", "purchase", "debit_note"]),
+          voucher_type: z
+            .string()
+            .min(1)
+            .max(100)
+            .describe("Exact Tally voucher type name, e.g. 'Purchase Order', 'Purchase' or 'Debit Note'."),
+          date: z
+            .string()
+            .regex(/^\d{4}-\d{2}-\d{2}$/)
+            .describe("YYYY-MM-DD"),
+          party: z.string().min(1).max(200).describe("Exact supplier ledger."),
+          purchase_ledger: z
+            .string()
+            .min(1)
+            .max(200)
+            .describe("Exact purchase ledger, under Purchase Accounts."),
+          items: z
+            .array(
+              z.object({
+                item: z.string().min(1).max(200).describe("Exact stock item name."),
+                quantity: z
+                  .union([z.string().min(1).max(20), z.number().positive()])
+                  .describe("In the item's unit, up to 4 decimals."),
+                unit: z.string().min(1).max(30).optional().describe("Optional; must be the item's unit."),
+                godown: z.string().min(1).max(100).describe("Exact godown name."),
+                rate: amount
+                  .optional()
+                  .describe("Only if the user mentioned one: compared with Tally's rate, never used."),
+              }),
+            )
+            .min(1)
+            .max(100),
+          purchase_order: voucherRef.optional().describe("Purchase invoice only: the PO it is against."),
+          supplier_invoice: z
+            .object({
+              number: z.string().min(1).max(60),
+              date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+            })
+            .optional()
+            .describe("Purchase invoice only: the supplier's own invoice number and date."),
+          purchase_invoice: voucherRef
+            .optional()
+            .describe(
+              "Debit note only: the purchase invoice (voucher number and date in Tally) the goods go back against.",
+            ),
+          gst_ledgers: z
+            .object({
+              central: z.string().min(1).max(200).optional(),
+              state: z.string().min(1).max(200).optional(),
+              integrated: z.string().min(1).max(200).optional(),
+            })
+            .optional()
+            .describe("Only if TallyBridge asks: exact CGST / SGST / IGST ledgers."),
+          round_off_ledger: z.string().min(1).max(200).optional(),
+          bill_ref: z
+            .object({
+              type: z.enum(["onAccount", "against", "new", "advance"]),
+              name: z.string().min(1).max(60).optional(),
+            })
+            .optional()
+            .describe(
+              "Optional. Default: a purchase invoice opens a new bill named after the supplier's invoice number; a debit note goes against the purchase invoice's bill.",
+            ),
+          narration: z.string().max(500).optional(),
+          request_summary: summaryField,
+        },
+        annotations: { readOnlyHint: true },
+      },
+      async (a) =>
+        runWrite(
+          caller,
+          "prepare_purchase",
+          (requestId) =>
+            ({
+              op: "prepare",
+              params: {
+                requestId,
+                requestedBy: caller.userId,
+                proposal: {
+                  kind: "purchaseVoucher",
+                  voucherClass: (
+                    {
+                      purchase_order: "purchaseOrder",
+                      purchase: "purchase",
+                      debit_note: "debitNote",
+                    } as const
+                  )[a.voucher_class],
+                  voucherType: a.voucher_type,
+                  date: a.date,
+                  party: a.party,
+                  purchaseLedger: a.purchase_ledger,
+                  items: a.items.map((i) => ({
+                    item: i.item,
+                    quantity: i.quantity,
+                    godown: i.godown,
+                    ...(i.unit ? { unit: i.unit } : {}),
+                    ...(i.rate !== undefined ? { rate: i.rate } : {}),
+                  })),
+                  ...(a.purchase_order
+                    ? {
+                        purchaseOrder: {
+                          voucherNumber: a.purchase_order.voucher_number,
+                          date: a.purchase_order.date,
+                        },
+                      }
+                    : {}),
+                  ...(a.supplier_invoice ? { supplierInvoice: a.supplier_invoice } : {}),
+                  ...(a.purchase_invoice
+                    ? {
+                        purchaseInvoice: {
+                          voucherNumber: a.purchase_invoice.voucher_number,
+                          date: a.purchase_invoice.date,
+                        },
+                      }
+                    : {}),
+                  ...(a.gst_ledgers ? { gstLedgers: a.gst_ledgers } : {}),
+                  ...(a.round_off_ledger ? { roundOffLedger: a.round_off_ledger } : {}),
+                  ...(a.bill_ref
+                    ? {
+                        billRef:
+                          a.bill_ref.type === "onAccount"
+                            ? { type: "onAccount" }
+                            : { type: a.bill_ref.type, name: a.bill_ref.name ?? "" },
+                      }
+                    : {}),
+                  ...(a.narration ? { narration: a.narration } : {}),
+                },
+              },
+            }) as Operation,
+          a.request_summary,
+          120_000,
         ),
     );
 

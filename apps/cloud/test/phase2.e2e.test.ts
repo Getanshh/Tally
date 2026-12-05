@@ -152,7 +152,7 @@ beforeAll(async () => {
     writePolicy: {
       writeEnabled: true,
       writeAllowedCompanies: [COMPANY],
-      allowedVoucherTypes: ["Receipt", "Payment", "Sales"],
+      allowedVoucherTypes: ["Receipt", "Payment", "Sales", "Purchase Order", "Purchase"],
       directCapPaise: null,
       partyCreation: "direct",
       allowNonTestCompanies: false,
@@ -380,6 +380,89 @@ describe("entries through the Claude connector", () => {
     expect(audit).toContain("prepare_invoice");
     expect(audit).not.toContain("PEANUT");
     expect(audit).not.toContain("410");
+  });
+
+  it("purchase order, then a purchase invoice against it, through Claude", async () => {
+    const po = await ketan.callTool({
+      name: "prepare_purchase",
+      arguments: {
+        voucher_class: "purchase_order",
+        voucher_type: "Purchase Order",
+        date: "2026-06-10",
+        party: "Sample Sugar Supplier",
+        purchase_ledger: "Purchase - Raw Material",
+        items: [{ item: "SUGAR", quantity: 100, godown: "Main Location" }],
+      },
+    });
+    expect(po.isError, textOf(po)).toBeFalsy();
+    const poPreview = body(po) as { previewId: string; previewHash: string };
+    expect(poPreview).toMatchObject({ status: "ready", preview: { total: "₹4,410.00" } });
+    const poPosted = await ketan.callTool({
+      name: "post_entry",
+      arguments: { preview_id: poPreview.previewId, preview_hash: poPreview.previewHash },
+    });
+    expect(body(poPosted)).toMatchObject({ status: "posted", verified: true, voucherType: "Purchase Order" });
+    const number = tally.imports.vouchers.filter((v) => v.type === "Purchase Order").length.toString();
+
+    const open = await ketan.callTool({
+      name: "get_purchase_order",
+      arguments: { voucher_number: number, date: "2026-06-10" },
+    });
+    expect(body(open)).toMatchObject({
+      found: true,
+      purchaseOrder: { lines: [{ item: "SUGAR", pending: "100" }] },
+    });
+
+    const inv = await ketan.callTool({
+      name: "prepare_purchase",
+      arguments: {
+        voucher_class: "purchase",
+        voucher_type: "Purchase",
+        date: "2026-06-20",
+        party: "Sample Sugar Supplier",
+        purchase_ledger: "Purchase - Raw Material",
+        purchase_order: { voucher_number: number, date: "2026-06-10" },
+        supplier_invoice: { number: "SS/7", date: "2026-06-19" },
+        items: [{ item: "SUGAR", quantity: 30, godown: "Main Location" }],
+      },
+    });
+    const invPreview = body(inv) as { previewId: string; previewHash: string };
+    expect(invPreview).toMatchObject({ status: "ready", preview: { bill: "New Ref SS/7" } });
+    const invPosted = await ketan.callTool({
+      name: "post_entry",
+      arguments: { preview_id: invPreview.previewId, preview_hash: invPreview.previewHash },
+    });
+    expect(body(invPosted)).toMatchObject({ status: "posted", verified: true, voucherType: "Purchase" });
+    const audit = JSON.stringify(
+      (await api(`/companies/${A.companyId}/audit`, { token: A.token })).body.events,
+    );
+    expect(audit).toContain("prepare_purchase");
+    expect(audit).not.toContain("SUGAR");
+    expect(audit).not.toContain("SS/7");
+  });
+
+  it("another company's token never reaches this agent with the purchase tools", async () => {
+    const bina = await connect("b@example.com", "another pass 22");
+    for (const [name, args] of [
+      ["get_purchase_order", { voucher_number: "1", date: "2026-06-10" }],
+      ["list_purchase_orders", { from: "2026-06-01", to: "2026-06-30" }],
+      [
+        "prepare_purchase",
+        {
+          voucher_class: "purchase_order",
+          voucher_type: "Purchase Order",
+          date: "2026-06-10",
+          party: "Sample Sugar Supplier",
+          purchase_ledger: "Purchase - Raw Material",
+          items: [{ item: "SUGAR", quantity: 1, godown: "Main Location" }],
+        },
+      ],
+    ] as const) {
+      const r = await bina.callTool({ name, arguments: args });
+      expect(r.isError, name).toBe(true);
+      expect(textOf(r)).toContain("isn't connected");
+    }
+    await bina.close();
   });
 
   it("a Viewer can't prepare an invoice; another company's token never reaches this agent", async () => {
