@@ -4,7 +4,13 @@
  */
 import express, { type NextFunction, type Request, type Response } from "express";
 import { z } from "zod";
-import { HistoryParamsSchema, ReadQuerySchema } from "@tally-bridge/protocol";
+import {
+  HistoryParamsSchema,
+  PairParamsSchema,
+  ReadQuerySchema,
+  SecureParamsSchema,
+  type Response as AgentResponse,
+} from "@tally-bridge/protocol";
 import type { AgentHub } from "./hub";
 import { AgentOfflineError, AgentTimeoutError } from "./hub";
 import { can, ROLES, StoreError, type CompanyMembership, type Role, type Store, type User } from "./store";
@@ -262,6 +268,67 @@ export function createApi(store: Store, hub: AgentHub) {
           return;
         }
         res.json(out.data);
+      } catch (err) {
+        relayError(res, err);
+      }
+    }),
+  );
+
+  /* ------------------------------- devices: pairing and the encrypted channel */
+
+  /**
+   * Both routes only pass opaque messages between an app and the company's agent. Pairing proofs
+   * and sealed envelopes can't be read or forged here: the pairing code never reaches the cloud, and
+   * authenticator codes, backup codes and policy changes travel sealed (safety rules 1, 12, 13).
+   * The audit log records that a call happened, never its content.
+   */
+  const relayed = (out: AgentResponse, res: Response): void => {
+    if (!out.ok) {
+      res.status(422).json({ error: out.error?.message ?? "The agent refused this.", code: out.error?.code });
+      return;
+    }
+    res.json(out.data);
+  };
+
+  r.post(
+    "/companies/:companyId/devices/pair",
+    authed,
+    member(),
+    wrap(async (req, res) => {
+      const params = PairParamsSchema.parse(req.body);
+      const m = req.membership!;
+      if (!loginLimiter.allow(`pair|${m.companyId}|${req.user!.id}`))
+        throw new StoreError("Too many pairing attempts. Wait a minute.", 429);
+      try {
+        const out = await hub.request(
+          m.companyId,
+          { op: "pair", params },
+          { userId: req.user!.id, via: "app", source: "app:pair" },
+        );
+        await store.audit(m.companyId, req.user!.id, out.ok ? "device.paired" : "device.pair_refused", {
+          deviceName: params.deviceName,
+        });
+        relayed(out, res);
+      } catch (err) {
+        relayError(res, err);
+      }
+    }),
+  );
+
+  r.post(
+    "/companies/:companyId/secure",
+    authed,
+    member(),
+    wrap(async (req, res) => {
+      const params = SecureParamsSchema.parse(req.body);
+      const m = req.membership!;
+      try {
+        const out = await hub.request(
+          m.companyId,
+          { op: "secure", params },
+          { userId: req.user!.id, via: "app", source: "app:secure" },
+        );
+        relayed(out, res);
       } catch (err) {
         relayError(res, err);
       }

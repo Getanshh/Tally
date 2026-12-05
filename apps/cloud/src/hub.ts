@@ -24,6 +24,11 @@ export interface AgentInfo {
   version: string;
   tallyReachable: boolean;
   companies: string[];
+  /** The agent's end-to-end encryption key; apps check it when pairing (they can't trust us blindly). */
+  publicKey: string;
+  policyVersion: number;
+  /** No app paired yet: the code to pair the first one is shown on the Tally computer. */
+  pairingOpen: boolean;
   connectedAt: string;
   lastSeenAt: string;
 }
@@ -102,6 +107,9 @@ export class AgentHub {
             version: m.agentVersion,
             tallyReachable: m.tallyReachable,
             companies: m.companies,
+            publicKey: m.agentPublicKey,
+            policyVersion: m.policyVersion,
+            pairingOpen: m.pairingOpen,
             connectedAt: now,
             lastSeenAt: now,
           },
@@ -130,6 +138,11 @@ export class AgentHub {
         live.info.tallyReachable = false;
       } else if (m.type === "event" && m.event === "tallyOnline") {
         live.info.tallyReachable = true;
+      } else if (m.type === "event" && m.event === "policyApplied") {
+        const v = Number(/version (\d+)/.exec(m.detail ?? "")?.[1]);
+        if (Number.isInteger(v) && v > 0) live.info.policyVersion = v;
+      } else if (m.type === "event" && m.event === "devicePaired") {
+        live.info.pairingOpen = false;
       }
     });
 
