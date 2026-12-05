@@ -31,6 +31,24 @@
      <NUMBERINGMETHOD TYPE="String">Automatic</NUMBERINGMETHOD>
      <ISACTIVE TYPE="Logical">Yes</ISACTIVE>
     </VOUCHERTYPE>
+    <VOUCHERTYPE NAME="GST Sales - Local" RESERVEDNAME="">
+     <GUID TYPE="String">syn-vt-0010</GUID>
+     <PARENT TYPE="String">Sales</PARENT>
+     <NUMBERINGMETHOD TYPE="String">Automatic</NUMBERINGMETHOD>
+     <ISACTIVE TYPE="Logical">Yes</ISACTIVE>
+    </VOUCHERTYPE>
+    <VOUCHERTYPE NAME="Credit Note" RESERVEDNAME="Credit Note">
+     <GUID TYPE="String">syn-vt-0011</GUID>
+     <PARENT TYPE="String">Credit Note</PARENT>
+     <NUMBERINGMETHOD TYPE="String">Automatic</NUMBERINGMETHOD>
+     <ISACTIVE TYPE="Logical">Yes</ISACTIVE>
+    </VOUCHERTYPE>
+    <VOUCHERTYPE NAME="Sales Order" RESERVEDNAME="Sales Order">
+     <GUID TYPE="String">syn-vt-0012</GUID>
+     <PARENT TYPE="String">Sales Order</PARENT>
+     <NUMBERINGMETHOD TYPE="String">Automatic</NUMBERINGMETHOD>
+     <ISACTIVE TYPE="Logical">Yes</ISACTIVE>
+    </VOUCHERTYPE>
     <VOUCHERTYPE NAME="Receipt - HDFC" RESERVEDNAME="">
      <GUID TYPE="String">syn-vt-0006</GUID>
      <PARENT TYPE="String">Receipt</PARENT>

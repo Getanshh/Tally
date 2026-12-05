@@ -29,9 +29,12 @@ describe("fixture loading & matching", () => {
     expect(fixtures.map((f) => f.meta.name).sort()).toEqual([
       "banner",
       "companies",
+      "company-details",
       "day-book",
+      "godowns",
       "groups",
       "ledgers-lite",
+      "stock-item-details",
       "stock-items-lite",
       "voucher-index",
       "voucher-types",

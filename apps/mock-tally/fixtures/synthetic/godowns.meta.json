@@ -1,0 +1,1 @@
+{ "name": "godowns", "match": { "tallyRequest": "Export", "type": "Collection", "id": "TBGodowns" }, "synthetic": true, "notes": "Invented godowns (D3: more than one)." }

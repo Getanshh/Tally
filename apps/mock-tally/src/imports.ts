@@ -10,7 +10,9 @@ import {
   fromTallyDate,
   isNode,
   parseGroups,
+  parseGodowns,
   parseLedgers,
+  parseStockItems,
   parseTallyXml,
   parseVoucherTypes,
   textOf,
@@ -24,13 +26,27 @@ export type ImportFault =
   /** Refuse with a LINEERROR, applying nothing. */
   | "lineError"
   /** Apply, but store different amounts than were sent (to test read-back verification). */
-  | "tamperAmount";
+  | "tamperAmount"
+  /** Apply, but store a different rate on the first item line. */
+  | "tamperRate";
 
 interface StoredLine {
   ledger: string;
   deemedPositive: boolean;
   isParty: boolean;
   amount: string;
+}
+
+interface StoredItemLine {
+  item: string;
+  deemedPositive: boolean;
+  rate: string;
+  discount: string;
+  amount: string;
+  actualQty: string;
+  billedQty: string;
+  godown: string;
+  ledger: string;
 }
 
 interface StoredVoucher {
@@ -41,6 +57,9 @@ interface StoredVoucher {
   narration: string;
   party: string;
   lines: StoredLine[];
+  /** Tag the ledger lines arrived in (invoices use LEDGERENTRIES.LIST). */
+  ledgerTag: string;
+  items: StoredItemLine[];
   guid: string;
   masterId: number;
 }
@@ -63,6 +82,8 @@ export class ImportState {
   private readonly knownLedgers = new Set<string>();
   private readonly knownGroups = new Set<string>();
   private readonly knownTypes = new Set<string>();
+  private readonly knownItems = new Set<string>();
+  private readonly knownGodowns = new Set<string>();
 
   constructor(fixtures: readonly Fixture[]) {
     const byId = (id: string) => fixtures.find((f) => f.meta.match.id === id);
@@ -73,6 +94,8 @@ export class ImportState {
     for (const l of parseLedgers(parse("TBLedgersLite"))) this.knownLedgers.add(l.name);
     for (const g of parseGroups(parse("TBGroups"))) this.knownGroups.add(g.name);
     for (const v of parseVoucherTypes(parse("TBVoucherTypes"))) this.knownTypes.add(v.name);
+    for (const i of parseStockItems(parse("TBStockItemsLite"))) this.knownItems.add(i.name);
+    for (const g of parseGodowns(parse("TBGodowns"))) this.knownGodowns.add(g);
   }
 
   /** Handle an import envelope; returns the response body and whether to drop the connection. */
@@ -97,7 +120,7 @@ export class ImportState {
     let lastVch = "0";
     let lastMid = "0";
     for (const v of asArray(msg["VOUCHER"]).filter(isNode)) {
-      const r = this.createVoucher(v, fault === "tamperAmount");
+      const r = this.createVoucher(v, fault);
       if ("error" in r) return { body: result({ errors: 1, lineError: r.error }), drop: false };
       created++;
       lastVch = String(r.masterId);
@@ -111,16 +134,20 @@ export class ImportState {
     return { body: result({ created, lastVch, lastMid }), drop: fault === "applyThenDrop" };
   }
 
-  private createVoucher(v: XmlNode, tamper: boolean): { masterId: number } | { error: string } {
+  private createVoucher(v: XmlNode, fault: ImportFault | null): { masterId: number } | { error: string } {
     const type = t(v, "VOUCHERTYPENAME");
     if (!this.knownTypes.has(type)) return { error: `Voucher Type '${type}' does not exist!` };
     const lines: StoredLine[] = [];
+    const paise = (s: string) => Math.round(Number(s) * 100);
     let sum = 0;
-    for (const e of asArray(v["ALLLEDGERENTRIES.LIST"]).filter(isNode)) {
+    const ledgerTag = asArray(v["ALLLEDGERENTRIES.LIST"]).length
+      ? "ALLLEDGERENTRIES.LIST"
+      : "LEDGERENTRIES.LIST";
+    for (const e of asArray(v[ledgerTag]).filter(isNode)) {
       const ledger = t(e, "LEDGERNAME");
       if (!this.knownLedgers.has(ledger)) return { error: `Ledger '${ledger}' does not exist!` };
       const amount = t(e, "AMOUNT");
-      sum += Math.round(Number(amount) * 100);
+      sum += paise(amount);
       lines.push({
         ledger,
         amount,
@@ -128,12 +155,40 @@ export class ImportState {
         isParty: t(e, "ISPARTYLEDGER") === "Yes",
       });
     }
-    if (lines.length < 2 || sum !== 0) return { error: "Voucher totals do not match!" };
-    if (tamper) {
+    const items: StoredItemLine[] = [];
+    for (const e of asArray(v["ALLINVENTORYENTRIES.LIST"]).filter(isNode)) {
+      const item = t(e, "STOCKITEMNAME");
+      if (!this.knownItems.has(item)) return { error: `Stock Item '${item}' does not exist!` };
+      const batch = asArray(e["BATCHALLOCATIONS.LIST"]).find(isNode);
+      const godown = batch ? t(batch, "GODOWNNAME") : "";
+      if (!this.knownGodowns.has(godown)) return { error: `Godown '${godown}' does not exist!` };
+      const alloc = asArray(e["ACCOUNTINGALLOCATIONS.LIST"]).find(isNode);
+      const ledger = alloc ? t(alloc, "LEDGERNAME") : "";
+      if (!this.knownLedgers.has(ledger)) return { error: `Ledger '${ledger}' does not exist!` };
+      const amount = t(e, "AMOUNT");
+      if (alloc && paise(t(alloc, "AMOUNT")) !== paise(amount))
+        return { error: "Allocation totals do not match!" };
+      sum += paise(amount);
+      items.push({
+        item,
+        deemedPositive: t(e, "ISDEEMEDPOSITIVE") === "Yes",
+        rate: t(e, "RATE"),
+        discount: t(e, "DISCOUNT"),
+        amount,
+        actualQty: t(e, "ACTUALQTY"),
+        billedQty: t(e, "BILLEDQTY"),
+        godown,
+        ledger,
+      });
+    }
+    if (lines.length + items.length < 2 || sum !== 0) return { error: "Voucher totals do not match!" };
+    if (fault === "tamperAmount") {
       const shift = (s: string, d: number) => (Number(s) + d).toFixed(2);
       lines[0]!.amount = shift(lines[0]!.amount, lines[0]!.amount.startsWith("-") ? -1 : 1);
-      lines[1]!.amount = shift(lines[1]!.amount, lines[1]!.amount.startsWith("-") ? -1 : 1);
+      if (lines[1]) lines[1].amount = shift(lines[1].amount, lines[1].amount.startsWith("-") ? -1 : 1);
     }
+    if (fault === "tamperRate" && items[0])
+      items[0].rate = items[0].rate.replace(/^[\d.]+/, (r) => (Number(r) + 1).toFixed(2));
     const masterId = ++this.masterId;
     this.vouchers.push({
       date: t(v, "DATE"),
@@ -143,6 +198,8 @@ export class ImportState {
       narration: t(v, "NARRATION"),
       party: t(v, "PARTYLEDGERNAME"),
       lines,
+      ledgerTag,
+      items,
       guid: `mock-vch-${masterId}`,
       masterId,
     });
@@ -199,9 +256,22 @@ export class ImportState {
           v.lines
             .map(
               (l) =>
-                `<ALLLEDGERENTRIES.LIST><LEDGERNAME>${escapeXml(l.ledger)}</LEDGERNAME>` +
+                `<${v.ledgerTag}><LEDGERNAME>${escapeXml(l.ledger)}</LEDGERNAME>` +
                 `<ISDEEMEDPOSITIVE>${l.deemedPositive ? "Yes" : "No"}</ISDEEMEDPOSITIVE>` +
-                `<ISPARTYLEDGER>${l.isParty ? "Yes" : "No"}</ISPARTYLEDGER><AMOUNT>${l.amount}</AMOUNT></ALLLEDGERENTRIES.LIST>`,
+                `<ISPARTYLEDGER>${l.isParty ? "Yes" : "No"}</ISPARTYLEDGER><AMOUNT>${l.amount}</AMOUNT></${v.ledgerTag}>`,
+            )
+            .join("") +
+          v.items
+            .map(
+              (i) =>
+                `<ALLINVENTORYENTRIES.LIST><STOCKITEMNAME>${escapeXml(i.item)}</STOCKITEMNAME>` +
+                `<ISDEEMEDPOSITIVE>${i.deemedPositive ? "Yes" : "No"}</ISDEEMEDPOSITIVE>` +
+                `<RATE>${escapeXml(i.rate)}</RATE>${i.discount ? `<DISCOUNT>${i.discount}</DISCOUNT>` : ""}` +
+                `<AMOUNT>${i.amount}</AMOUNT><ACTUALQTY> ${escapeXml(i.actualQty)}</ACTUALQTY><BILLEDQTY> ${escapeXml(i.billedQty)}</BILLEDQTY>` +
+                `<BATCHALLOCATIONS.LIST><GODOWNNAME>${escapeXml(i.godown)}</GODOWNNAME><BATCHNAME>Primary Batch</BATCHNAME>` +
+                `<AMOUNT>${i.amount}</AMOUNT></BATCHALLOCATIONS.LIST>` +
+                `<ACCOUNTINGALLOCATIONS.LIST><LEDGERNAME>${escapeXml(i.ledger)}</LEDGERNAME>` +
+                `<AMOUNT>${i.amount}</AMOUNT></ACCOUNTINGALLOCATIONS.LIST></ALLINVENTORYENTRIES.LIST>`,
             )
             .join("") +
           `</VOUCHER>`,

@@ -40,6 +40,8 @@
      <GUID TYPE="String">syn-led-0006</GUID>
      <PARENT TYPE="String">Duties &amp; Taxes</PARENT>
      <CLOSINGBALANCE TYPE="Amount">112500.00</CLOSINGBALANCE>
+     <TAXTYPE TYPE="String">GST</TAXTYPE>
+     <GSTDUTYHEAD TYPE="String">Central Tax</GSTDUTYHEAD>
     </LEDGER>
     <LEDGER NAME="HDFC Bank" RESERVEDNAME="">
      <GUID TYPE="String">syn-led-0007</GUID>
@@ -57,6 +59,26 @@
      <GUID TYPE="String">syn-led-0009</GUID>
      <PARENT TYPE="String">Indirect Expenses</PARENT>
      <CLOSINGBALANCE TYPE="Amount">-18500.00</CLOSINGBALANCE>
+     <ISBILLWISEON TYPE="Logical">No</ISBILLWISEON>
+    </LEDGER>
+    <LEDGER NAME="SGST" RESERVEDNAME="">
+     <GUID TYPE="String">syn-led-0010</GUID>
+     <PARENT TYPE="String">Duties &amp; Taxes</PARENT>
+     <CLOSINGBALANCE TYPE="Amount">112500.00</CLOSINGBALANCE>
+     <TAXTYPE TYPE="String">GST</TAXTYPE>
+     <GSTDUTYHEAD TYPE="String">State Tax</GSTDUTYHEAD>
+    </LEDGER>
+    <LEDGER NAME="IGST" RESERVEDNAME="">
+     <GUID TYPE="String">syn-led-0011</GUID>
+     <PARENT TYPE="String">Duties &amp; Taxes</PARENT>
+     <CLOSINGBALANCE TYPE="Amount">54000.00</CLOSINGBALANCE>
+     <TAXTYPE TYPE="String">GST</TAXTYPE>
+     <GSTDUTYHEAD TYPE="String">Integrated Tax</GSTDUTYHEAD>
+    </LEDGER>
+    <LEDGER NAME="Round Off" RESERVEDNAME="">
+     <GUID TYPE="String">syn-led-0012</GUID>
+     <PARENT TYPE="String">Indirect Expenses</PARENT>
+     <CLOSINGBALANCE TYPE="Amount">-12.40</CLOSINGBALANCE>
      <ISBILLWISEON TYPE="Logical">No</ISBILLWISEON>
     </LEDGER>
  </COLLECTION></DATA></BODY>
