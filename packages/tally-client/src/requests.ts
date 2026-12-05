@@ -70,6 +70,7 @@ export const requestCatalog = {
         "LEDSTATENAME",
         "PRICELEVEL",
         "PARTYGSTIN",
+        "ISBILLWISEON",
         "LEDGSTREGDETAILS.*",
       ],
     }),

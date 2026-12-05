@@ -53,11 +53,16 @@ export interface ExportResult {
 export class TallyReadClient {
   private readonly transport: TallyTransport;
 
+  /**
+   * `transport` lets the agent share ONE serialised connection between reads and the poster, so
+   * Tally never gets two requests at once.
+   */
   constructor(
     private readonly config: TallyConnectionConfig,
     fetchImpl?: FetchLike,
+    transport?: TallyTransport,
   ) {
-    this.transport = new TallyTransport(config, fetchImpl);
+    this.transport = transport ?? new TallyTransport(config, fetchImpl);
   }
 
   get url(): string {

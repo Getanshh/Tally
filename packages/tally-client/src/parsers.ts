@@ -54,6 +54,8 @@ export interface LedgerRecord {
   priceLevel: string | null;
   /** Signed paise: negative = Debit (e.g. a customer who owes us), positive = Credit. */
   closingBalancePaise: number;
+  /** Bill-wise details on; null when the response didn't include the flag. */
+  billWise: boolean | null;
 }
 
 export function parseLedgers(root: XmlNode): LedgerRecord[] {
@@ -70,9 +72,51 @@ export function parseLedgers(root: XmlNode): LedgerRecord[] {
         state: clean(txt(n, "LEDSTATENAME")) || null,
         priceLevel: clean(txt(n, "PRICELEVEL")) || null,
         closingBalancePaise: amount(n, "CLOSINGBALANCE"),
+        billWise: txt(n, "ISBILLWISEON") ? yes(n, "ISBILLWISEON") : null,
       };
     })
     .filter((l) => l.name !== "");
+}
+
+/* ---------------------------------------------------- groups, voucher types */
+
+/** Reserved names of predefined masters; Tally marks the "Primary" root with &#4; (stripped). */
+const reserved = (n: XmlNode): string | null => clean(attrOf(n, "RESERVEDNAME") ?? "") || null;
+const parentOf = (n: XmlNode): string | null => clean(txt(n, "PARENT")) || null;
+
+export interface GroupRecord {
+  name: string;
+  parent: string | null;
+  reservedName: string | null;
+}
+
+export function parseGroups(root: XmlNode): GroupRecord[] {
+  return findAll(root, RESPONSE_ELEMENTS.GROUP)
+    .filter(isNode)
+    .map((n) => ({ name: nameOf(n), parent: parentOf(n), reservedName: reserved(n) }))
+    .filter((g) => g.name !== "");
+}
+
+export interface VoucherTypeRecord {
+  name: string;
+  parent: string | null;
+  reservedName: string | null;
+  /** Tally omits ISACTIVE on some types; treated as active then. */
+  active: boolean;
+  numbering: string | null;
+}
+
+export function parseVoucherTypes(root: XmlNode): VoucherTypeRecord[] {
+  return findAll(root, RESPONSE_ELEMENTS.VOUCHER_TYPE)
+    .filter(isNode)
+    .map((n) => ({
+      name: nameOf(n),
+      parent: parentOf(n),
+      reservedName: reserved(n),
+      active: txt(n, "ISACTIVE") ? yes(n, "ISACTIVE") : true,
+      numbering: clean(txt(n, "NUMBERINGMETHOD")) || null,
+    }))
+    .filter((v) => v.name !== "");
 }
 
 /* ------------------------------------------------------------ stock items */
@@ -182,10 +226,9 @@ export function parseVouchers(root: XmlNode): VoucherRecord[] {
     .filter(isNode)
     .map((n) => {
       const base = parseVoucherIndex({ X: { [RESPONSE_ELEMENTS.VOUCHER]: n } })[0]!;
-      const ledgerNodes = [
-        ...asArray(n["LEDGERENTRIES.LIST"]),
-        ...asArray(n["ALLLEDGERENTRIES.LIST"]),
-      ].filter(isNode);
+      // ALLLEDGERENTRIES is the full set; LEDGERENTRIES only when ALL is absent (avoids doubles).
+      const allLedger = asArray(n["ALLLEDGERENTRIES.LIST"]).filter(isNode);
+      const ledgerNodes = allLedger.length ? allLedger : asArray(n["LEDGERENTRIES.LIST"]).filter(isNode);
       const ledgerLines: VoucherLedgerLine[] = ledgerNodes
         .map((e) => ({
           ledger: clean(txt(e, "LEDGERNAME")),
@@ -193,10 +236,8 @@ export function parseVouchers(root: XmlNode): VoucherRecord[] {
           isPartyLedger: yes(e, "ISPARTYLEDGER"),
         }))
         .filter((l) => l.ledger !== "");
-      const itemNodes = [
-        ...asArray(n["ALLINVENTORYENTRIES.LIST"]),
-        ...asArray(n["INVENTORYENTRIES.LIST"]),
-      ].filter(isNode);
+      const allItems = asArray(n["ALLINVENTORYENTRIES.LIST"]).filter(isNode);
+      const itemNodes = allItems.length ? allItems : asArray(n["INVENTORYENTRIES.LIST"]).filter(isNode);
       const itemLines: VoucherItemLine[] = itemNodes
         .map((e) => {
           const batch = asArray(e["BATCHALLOCATIONS.LIST"]).find(isNode);

@@ -19,7 +19,7 @@ const fx = (name: string) =>
 describe("parsers (shapes observed on real TallyPrime 6)", () => {
   it("ledgers: name from attribute, latest GSTIN, legacy PARTYGSTIN, empty balance = 0", () => {
     const l = parseLedgers(fx("ledgers-lite"));
-    expect(l).toHaveLength(6);
+    expect(l).toHaveLength(9);
     expect(l[0]).toEqual({
       name: "Shree Ram Traders",
       guid: "syn-led-0001",
@@ -28,10 +28,13 @@ describe("parsers (shapes observed on real TallyPrime 6)", () => {
       state: "Gujarat",
       priceLevel: "GUJ-SAMPLE",
       closingBalancePaise: -24860000,
+      billWise: true,
     });
     expect(l[1]).toMatchObject({ name: "Ram & Shyam's Foods", gstin: "27BBBBB1111B1Z2", priceLevel: null });
     expect(l[2]).toMatchObject({ name: "Ram Traders", closingBalancePaise: 0, gstin: null });
     expect(l[5]!.group).toBe("Duties & Taxes");
+    expect(l[5]!.billWise).toBeNull();
+    expect(l.find((x) => x.name === "HDFC Bank")?.billWise).toBe(false);
   });
 
   it("stock items: latest HSN and IGST rate, closing quantity as written", () => {
