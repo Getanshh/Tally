@@ -210,8 +210,57 @@ export const PartyProposalSchema = z.strictObject({
 });
 export type PartyProposal = z.infer<typeof PartyProposalSchema>;
 
+/** Voucher classes with items, Phase 2 step 2 (sales side). */
+export const ITEM_VOUCHER_CLASSES = ["sales", "creditNote", "salesOrder"] as const;
+export type ItemVoucherClass = (typeof ITEM_VOUCHER_CLASSES)[number];
+
+export const QuantityInputSchema = z.union([
+  z.string().trim().min(1).max(20),
+  z.number().positive().max(1e9),
+]);
+
+export const ItemLineInputSchema = z.strictObject({
+  /** Exact Tally stock item name. */
+  item: z.string().trim().min(1).max(200),
+  quantity: QuantityInputSchema,
+  /** Must be the item's base unit if given. */
+  unit: z.string().trim().min(1).max(30).optional(),
+  /** Exact Tally godown name (D3: required on every line). */
+  godown: z.string().trim().min(1).max(100),
+  /** The rate Claude or the user mentioned: only compared with Tally's rate, never used (rule 2). */
+  rate: RupeesInputSchema.optional(),
+});
+export type ItemLineInput = z.infer<typeof ItemLineInputSchema>;
+
+export const ItemVoucherProposalSchema = z.strictObject({
+  kind: z.literal("itemVoucher"),
+  voucherClass: z.enum(ITEM_VOUCHER_CLASSES),
+  voucherType: z.string().trim().min(1).max(100),
+  date: isoDate,
+  /** Exact party ledger (customer), or a cash ledger for a cash sale. */
+  party: ledgerName,
+  /** Exact sales ledger (under Sales Accounts). */
+  salesLedger: ledgerName,
+  items: z.array(ItemLineInputSchema).min(1).max(100),
+  /** Exact GST ledgers; only needed when Tally has more than one for a tax head. */
+  gstLedgers: z
+    .strictObject({
+      central: ledgerName.optional(),
+      state: ledgerName.optional(),
+      integrated: ledgerName.optional(),
+    })
+    .optional(),
+  /** Exact round-off ledger: the total is then rounded to the nearest rupee. */
+  roundOffLedger: ledgerName.optional(),
+  /** Bill-wise reference for the party; default: a new reference named after our TB- reference. */
+  billRef: BillRefSchema.optional(),
+  narration: z.string().max(500).optional(),
+});
+export type ItemVoucherProposal = z.infer<typeof ItemVoucherProposalSchema>;
+
 export const ProposalSchema = z.discriminatedUnion("kind", [
   AccountingVoucherProposalSchema,
+  ItemVoucherProposalSchema,
   PartyProposalSchema,
 ]);
 export type Proposal = z.infer<typeof ProposalSchema>;
@@ -341,6 +390,7 @@ export const ReadQuerySchema = z.discriminatedUnion("query", [
     limit: z.number().int().min(1).max(200).default(50),
   }),
   z.strictObject({ query: z.literal("voucherTypes"), company: companyName.optional() }),
+  z.strictObject({ query: z.literal("godowns"), company: companyName.optional() }),
   z.strictObject({ query: z.literal("entryStatus"), previewId: id }),
   z.strictObject({
     query: z.literal("getVoucher"),
