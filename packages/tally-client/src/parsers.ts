@@ -202,6 +202,12 @@ export interface DatedRate {
   unit: string | null;
 }
 
+/** HSN/SAC code applicable from a date (Tally: Stock Item → HSN/SAC details). */
+export interface HsnEntry {
+  from: string;
+  code: string;
+}
+
 export interface PriceSlab {
   /** Quantity ×10⁴ the slab starts at (inclusive); null = from zero. */
   fromE4: number | null;
@@ -225,6 +231,8 @@ export interface StockItemDetailRecord {
   baseUnit: string | null;
   batchWise: boolean;
   gst: GstRateEntry[];
+  /** Dated HSN/SAC codes. VERIFY-ON-TALLY (W30): HSNDETAILS.LIST shape. */
+  hsn: HsnEntry[];
   standardPrices: DatedRate[];
   /** Standard purchase cost (STANDARDCOSTLIST), dated: the rate of a purchase order. */
   standardCosts: DatedRate[];
@@ -268,6 +276,13 @@ export function parseStockItemDetails(root: XmlNode): StockItemDetailRecord[] {
             const r = tryOr(() => parseTallyRate(txt(e, "RATE")), null);
             return r ? [{ from: isoOrNull(txt(e, "DATE")) ?? "1900-01-01", rateE4: r.e4, unit: r.unit }] : [];
           });
+      const hsn: HsnEntry[] = asArray(n["HSNDETAILS.LIST"])
+        .filter(isNode)
+        .map((h) => ({
+          from: isoOrNull(txt(h, "APPLICABLEFROM")) ?? "1900-01-01",
+          code: clean(txt(h, "HSNCODE")),
+        }))
+        .filter((h) => h.code !== "");
       const standardPrices = dated("STANDARDPRICELIST.LIST");
       // VERIFY-ON-TALLY (W18): standard cost list shape.
       const standardCosts = dated("STANDARDCOSTLIST.LIST");
@@ -301,6 +316,7 @@ export function parseStockItemDetails(root: XmlNode): StockItemDetailRecord[] {
         baseUnit: clean(txt(n, "BASEUNITS")) || null,
         batchWise: yes(n, "ISBATCHWISEON"),
         gst,
+        hsn,
         standardPrices,
         standardCosts,
         priceLists,

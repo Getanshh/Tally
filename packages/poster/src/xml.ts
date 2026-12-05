@@ -175,6 +175,7 @@ export function itemVoucherImportXml(v: ItemVoucher, reference: string, target?:
       return (
         `<${V.INVENTORY_ENTRY}>` +
         el(V.STOCKITEMNAME, l.item) +
+        (l.hsn ? el(V.HSNSOURCETYPE, V.HSN_SOURCE_STOCK_ITEM) + el(V.GSTHSNNAME, l.hsn) : "") +
         el(V.ISDEEMEDPOSITIVE, deemed) +
         el(V.RATE, formatTallyRate(l.rateE4, l.unit)) +
         (l.discountE2 ? el(V.DISCOUNT, formatScaledDecimal(l.discountE2, 2)) : "") +
@@ -211,6 +212,11 @@ export function itemVoucherImportXml(v: ItemVoucher, reference: string, target?:
     el(V.PARTYNAME, v.party) +
     el(V.STATENAME, v.partyState) +
     el(V.PLACEOFSUPPLY, v.partyState) +
+    // VERIFY-ON-TALLY (W31): GSTINs on the voucher; Tally may also fill them from the masters.
+    (v.partyGstin ? el(V.PARTYGSTIN, v.partyGstin) : "") +
+    (v.partyRegistrationType ? el(V.GSTREGISTRATIONTYPE, v.partyRegistrationType) : "") +
+    (v.companyGstin ? el(V.CMPGSTIN, v.companyGstin) : "") +
+    el(V.CMPGSTSTATE, v.companyState) +
     el(V.PERSISTEDVIEW, V.INVOICE_VIEW) +
     el(V.ISINVOICE, "Yes") +
     el(V.ISOPTIONAL, "No") +

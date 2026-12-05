@@ -21,6 +21,11 @@ export interface DatedRate {
   rateE4: number;
   unit: string | null;
 }
+/** HSN/SAC code applicable from a date. */
+export interface HsnEntry {
+  from: string;
+  code: string;
+}
 export interface PriceSlab {
   fromE4: number | null;
   belowE4: number | null;
@@ -40,6 +45,8 @@ export interface StockItemMaster {
   baseUnit: string | null;
   batchWise: boolean;
   gst: readonly GstRateEntry[];
+  /** Dated HSN/SAC codes on the stock item (may be empty: Tally can take it from the group). */
+  hsn?: readonly HsnEntry[];
   standardPrices: readonly DatedRate[];
   /** Standard purchase cost, dated (Tally: Stock Item → Standard Rates → Cost). */
   standardCosts: readonly DatedRate[];
@@ -50,6 +57,8 @@ export interface StockItemMaster {
 export interface ItemMasters {
   /** Company's state (D5), from Tally's company details. */
   companyState: string | null;
+  /** Company's GSTIN, from Tally's company details (written on the invoice). */
+  companyGstin?: string | null;
   godowns: readonly string[];
   /** Every stock item name (for exact matching and candidates). */
   itemNames: readonly string[];
@@ -60,6 +69,11 @@ export interface ItemMasters {
 export type RateResult =
   | { ok: true; rateE4: number; discountE2: number; source: string; fallback: boolean }
   | { ok: false; message: string };
+
+/** The item's HSN/SAC code applicable on `date`, or null when the item has none. */
+export function hsnFor(item: StockItemMaster, date: string): string | null {
+  return asOf(item.hsn ?? [], date)?.code ?? null;
+}
 
 /** The latest dated entry on or before `date`. */
 function asOf<T extends { from: string }>(list: readonly T[], date: string): T | undefined {

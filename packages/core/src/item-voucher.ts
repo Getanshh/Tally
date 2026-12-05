@@ -25,6 +25,7 @@ import { candidates } from "./names";
 import {
   costFor,
   gstRateFor,
+  hsnFor,
   isGstLedgerFor,
   rateFor,
   type GstHead,
@@ -53,8 +54,20 @@ export interface ItemLine {
   godown: string;
   /** IGST-equivalent GST rate ×100 on the voucher date (0 when exempt). */
   gstRateE2: number;
+  /** HSN/SAC code on the voucher date, from the stock item; null when the item has none. */
+  hsn: string | null;
   /** Where the rate came from, for the preview. */
   rateSource: string;
+}
+
+/** One row of the HSN/SAC summary printed on a GST invoice (display only; Tally keeps its own). */
+export interface HsnSummaryLine {
+  hsn: string | null;
+  gstRateE2: number;
+  taxablePaise: number;
+  integratedPaise: number;
+  centralPaise: number;
+  statePaise: number;
 }
 
 export interface TaxLine {
@@ -74,6 +87,12 @@ export interface ItemVoucher {
   partyState: string;
   companyState: string;
   interState: boolean;
+  /** Party's GSTIN from its ledger (null for unregistered parties and cash). */
+  partyGstin: string | null;
+  /** Party's GST registration type from its ledger, if Tally gave one. */
+  partyRegistrationType: string | null;
+  /** Company's GSTIN from Tally's company details. */
+  companyGstin: string | null;
   /** Sales ledger (sales side) or purchase ledger (purchase side) the items are booked to. */
   itemLedger: string;
   /** Party's bill-wise allocation; null for orders or parties without bill-wise details. */
@@ -91,6 +110,40 @@ export interface ItemVoucher {
   taxablePaise: number;
   taxPaise: number;
   totalPaise: number;
+  /** Per HSN/SAC and rate, for the preview and the printed invoice's summary. */
+  hsnSummary: HsnSummaryLine[];
+}
+
+/**
+ * HSN/SAC summary: taxable value and tax per (HSN, rate). Each row's tax is rounded on its own,
+ * so the rows can differ from the voucher's tax lines by a paisa; the tax lines are authoritative.
+ */
+export function hsnSummaryOf(items: readonly ItemLine[], interState: boolean): HsnSummaryLine[] {
+  const rows = new Map<string, HsnSummaryLine>();
+  for (const l of items) {
+    const key = `${l.hsn ?? ""}|${l.gstRateE2}`;
+    const r = rows.get(key) ?? {
+      hsn: l.hsn,
+      gstRateE2: l.gstRateE2,
+      taxablePaise: 0,
+      integratedPaise: 0,
+      centralPaise: 0,
+      statePaise: 0,
+    };
+    r.taxablePaise += l.amountPaise;
+    rows.set(key, r);
+  }
+  for (const r of rows.values()) {
+    if (r.gstRateE2 === 0) continue;
+    if (interState) r.integratedPaise = percentOf(r.taxablePaise, r.gstRateE2);
+    else {
+      r.centralPaise = percentOf(r.taxablePaise, r.gstRateE2, 2);
+      r.statePaise = r.centralPaise;
+    }
+  }
+  const byHsn = (a: string | null, b: string | null) =>
+    a === b ? 0 : a === null ? 1 : b === null ? -1 : a < b ? -1 : 1;
+  return [...rows.values()].sort((a, b) => byHsn(a.hsn, b.hsn) || a.gstRateE2 - b.gstRateE2);
 }
 
 export const BASE_FOR_ITEM_CLASS: Readonly<Record<InventoryVoucherClass, string>> = {
@@ -324,6 +377,11 @@ function checkInventory(
       return;
     }
     if (!godown) return;
+    const hsn = hsnFor(item, p.date);
+    if (!hsn && gst.rateE2 > 0)
+      warnings.push(
+        `${item.name} has no HSN/SAC code on its stock item; Tally may take it from the stock group or company. Check the printed invoice.`,
+      );
     lines.push({
       item: item.name,
       unit: item.baseUnit,
@@ -333,6 +391,7 @@ function checkInventory(
       amountPaise,
       godown,
       gstRateE2: gst.rateE2,
+      hsn,
       rateSource: rate.source,
     });
   });
@@ -421,6 +480,9 @@ function checkInventory(
       partyState: partyState ?? companyState,
       companyState,
       interState,
+      partyGstin: party.gstin ?? null,
+      partyRegistrationType: party.gstRegistrationType ?? null,
+      companyGstin: im.companyGstin ?? null,
       itemLedger: ledger.name,
       billRef,
       ...rules.links,
@@ -430,6 +492,7 @@ function checkInventory(
       taxablePaise,
       taxPaise,
       totalPaise,
+      hsnSummary: hsnSummaryOf(lines, interState),
     },
   };
 }

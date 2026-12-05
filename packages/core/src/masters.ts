@@ -9,6 +9,8 @@ export interface LedgerMaster {
   group: string;
   gstin: string | null;
   state: string | null;
+  /** GST registration type as Tally writes it ("Regular", "Composition", "Unregistered", …). */
+  gstRegistrationType?: string | null;
   /** Bill-wise details on (debtors/creditors usually). Null when Tally didn't say. */
   billWise: boolean | null;
   /** Party's price level (D2), if any. */

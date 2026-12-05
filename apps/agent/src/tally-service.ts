@@ -130,6 +130,7 @@ export class TallyService {
       voucherTypes?: VoucherTypeRecord[];
       godowns?: string[];
       companyState?: string | null;
+      companyGstin?: string | null;
     }
   >();
 
@@ -227,6 +228,7 @@ export class TallyService {
         group: l.group,
         gstin: l.gstin,
         state: l.state,
+        gstRegistrationType: l.gstRegistrationType,
         billWise: l.billWise,
         priceLevel: l.priceLevel,
         taxType: l.taxType,
@@ -251,9 +253,17 @@ export class TallyService {
       const details = parseCompanyDetails(
         (await this.client.export(requestCatalog.companyDetails(company))).root,
       );
-      e.companyState = details.find((c) => c.name === company)?.state ?? null;
+      const mine = details.find((c) => c.name === company);
+      e.companyState = mine?.state ?? null;
+      e.companyGstin = mine?.gstin ?? null;
     }
     return e.companyState;
+  }
+
+  /** The company's GSTIN from Tally (written on invoices). */
+  async companyGstin(company: string): Promise<string | null> {
+    await this.companyState(company);
+    return this.entry(company).companyGstin ?? null;
   }
 
   /**
@@ -281,6 +291,7 @@ export class TallyService {
             baseUnit: d.baseUnit,
             batchWise: d.batchWise,
             gst: d.gst,
+            hsn: d.hsn,
             standardPrices: d.standardPrices,
             standardCosts: d.standardCosts,
             priceLists: d.priceLists,
@@ -288,6 +299,7 @@ export class TallyService {
     }
     return {
       companyState: await this.companyState(company),
+      companyGstin: await this.companyGstin(company),
       godowns: await this.godowns(company),
       itemNames: all.map((i) => i.name),
       items,

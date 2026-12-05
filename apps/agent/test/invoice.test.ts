@@ -135,6 +135,25 @@ describe("sales invoice: rates and GST from Tally", () => {
     expect(tally.imports.vouchers).toHaveLength(0);
   });
 
+  it("carries the HSN code per line, an HSN summary and both GSTINs (Phase 4)", async () => {
+    const p = await prepare();
+    expect(p.preview.partyGstin).toBe("24AAAAA0000A1Z5");
+    expect(p.preview.companyGstin).toBe("24ZZZZZ9999Z1Z9");
+    expect(p.preview.items.map((i: { hsn: string }) => i.hsn)).toEqual(["17049020", "20081910"]);
+    expect(p.preview.hsnSummary).toEqual([
+      { hsn: "17049020", gstRate: "5%", taxable: "₹390.00", cgst: "₹9.75", sgst: "₹9.75" },
+      { hsn: "20081910", gstRate: "12%", taxable: "₹400.00", cgst: "₹24.00", sgst: "₹24.00" },
+    ]);
+    const r = await post(p);
+    expect(r.ok, JSON.stringify(r.error)).toBe(true);
+    const xml = tally.requests.find((x) => x.key.tallyRequest === "Import")!.body;
+    expect(xml).toContain("<GSTHSNNAME>17049020</GSTHSNNAME>");
+    expect(xml).toContain("<PARTYGSTIN>24AAAAA0000A1Z5</PARTYGSTIN>");
+    expect(xml).toContain("<GSTREGISTRATIONTYPE>Regular</GSTREGISTRATIONTYPE>");
+    expect(xml).toContain("<CMPGSTSTATE>Gujarat</CMPGSTSTATE>");
+    expect(xml).toContain("<CMPGSTIN>24ZZZZZ9999Z1Z9</CMPGSTIN>");
+  });
+
   it("uses the quantity slab and its discount", async () => {
     const p = await prepare({
       items: [{ item: "1030 PEANUT CHIKKI 10/-", quantity: 150, godown: "Main Location" }],

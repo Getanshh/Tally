@@ -264,6 +264,8 @@ function previewOf(n: Normalized, reference: string): Record<string, unknown> {
       voucherType: n.voucherType,
       date: n.date,
       party: n.party,
+      ...(n.partyGstin ? { partyGstin: n.partyGstin } : {}),
+      ...(n.companyGstin ? { companyGstin: n.companyGstin } : {}),
       placeOfSupply: n.partyState,
       gst: n.interState ? `IGST (${n.partyState} ≠ ${n.companyState})` : `CGST + SGST (${n.companyState})`,
       [n.voucherClass === "sales" || n.voucherClass === "creditNote" || n.voucherClass === "salesOrder"
@@ -283,10 +285,19 @@ function previewOf(n: Normalized, reference: string): Record<string, unknown> {
         ...(l.discountE2 ? { discount: formatPercent(l.discountE2) } : {}),
         amount: formatRupees(l.amountPaise),
         godown: l.godown,
+        hsn: l.hsn ?? "not set",
         gstRate: n.interState ? formatPercent(l.gstRateE2) : `${half(l.gstRateE2)} + ${half(l.gstRateE2)}`,
         rateFrom: l.rateSource,
       })),
       taxable: formatRupees(n.taxablePaise),
+      hsnSummary: n.hsnSummary.map((r) => ({
+        hsn: r.hsn ?? "not set",
+        gstRate: formatPercent(r.gstRateE2),
+        taxable: formatRupees(r.taxablePaise),
+        ...(n.interState
+          ? { igst: formatRupees(r.integratedPaise) }
+          : { cgst: formatRupees(r.centralPaise), sgst: formatRupees(r.statePaise) }),
+      })),
       taxes: n.taxes.map((t) => ({
         ledger: t.ledger,
         tax: HEAD_LABEL[t.head],

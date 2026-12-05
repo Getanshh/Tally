@@ -4,11 +4,14 @@ import {
   formatQuantity,
   formatRate,
   gstRateFor,
+  hsnFor,
+  hsnSummaryOf,
   isGstLedgerFor,
   lineAmountPaise,
   parseQuantity,
   percentOf,
   rateFor,
+  type ItemLine,
   type StockItemMaster,
 } from "../src";
 
@@ -121,5 +124,61 @@ describe("GST (D5)", () => {
     expect(isGstLedgerFor(cgst, "central")).toBe(true);
     expect(isGstLedgerFor(cgst, "state")).toBe(false);
     expect(isGstLedgerFor({ ...cgst, gstDutyHead: "IGST" }, "integrated")).toBe(true);
+  });
+});
+
+describe("HSN/SAC (Phase 4)", () => {
+  it("takes the code applicable on the voucher date, or none", () => {
+    const withHsn = {
+      ...item,
+      hsn: [
+        { from: "2017-07-01", code: "1704" },
+        { from: "2025-04-01", code: "17049020" },
+      ],
+    };
+    expect(hsnFor(withHsn, "2024-01-01")).toBe("1704");
+    expect(hsnFor(withHsn, "2026-06-15")).toBe("17049020");
+    expect(hsnFor(item, "2026-06-15")).toBeNull();
+  });
+
+  it("sums the taxable value per HSN and rate, with tax rounded per row", () => {
+    const line = (hsn: string | null, gstRateE2: number, amountPaise: number): ItemLine => ({
+      item: "X",
+      unit: "UNIT",
+      qtyE4: 10_000,
+      rateE4: 10_000,
+      discountE2: 0,
+      amountPaise,
+      godown: "Main Location",
+      gstRateE2,
+      hsn,
+      rateSource: "test",
+    });
+    const items = [
+      line("1704", 500, 10_001),
+      line("1704", 500, 20_000),
+      line("2008", 1200, 5_000),
+      line(null, 0, 700),
+    ];
+    expect(hsnSummaryOf(items, false)).toEqual([
+      {
+        hsn: "1704",
+        gstRateE2: 500,
+        taxablePaise: 30_001,
+        integratedPaise: 0,
+        centralPaise: 750,
+        statePaise: 750,
+      },
+      {
+        hsn: "2008",
+        gstRateE2: 1200,
+        taxablePaise: 5_000,
+        integratedPaise: 0,
+        centralPaise: 300,
+        statePaise: 300,
+      },
+      { hsn: null, gstRateE2: 0, taxablePaise: 700, integratedPaise: 0, centralPaise: 0, statePaise: 0 },
+    ]);
+    expect(hsnSummaryOf(items, true)[0]).toMatchObject({ integratedPaise: 1_500, centralPaise: 0 });
   });
 });
