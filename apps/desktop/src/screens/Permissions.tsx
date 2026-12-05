@@ -1,5 +1,11 @@
 import { useEffect, useState, type FormEvent } from "react";
-import type { AuthLevel, OperationKey, OperationRule, PolicyDraft } from "@tally-bridge/protocol";
+import {
+  levelAllowed,
+  type AuthLevel,
+  type OperationKey,
+  type OperationRule,
+  type PolicyDraft,
+} from "@tally-bridge/protocol";
 import { api, canSeeAll, type Member, type Overview } from "../api";
 import { agentRoleName, type PolicyView, type WhoAmI } from "../secure";
 import { Banner, PageHead, useAsync } from "../ui";
@@ -17,12 +23,20 @@ const OP_LABELS: Record<OperationKey, string> = {
   "create:purchase": "Purchase invoices (against a PO)",
   "create:debitNote": "Debit notes",
   "create:party": "New parties",
+  "alter:voucher": "Change a voucher (always approval)",
+  "cancel:voucher": "Cancel a voucher (always approval)",
+  "delete:voucher": "Delete a voucher (Super Admin approval only)",
+  "alter:ledger": "Change a ledger (always approval)",
 };
+
+/** Levels offered for an operation: the fixed floors (rule 4) and no Confirm for new parties. */
+const levelsFor = (k: OperationKey) =>
+  LEVELS.filter((l) => levelAllowed(k, l.id) && !(k === "create:party" && l.id === "confirm"));
 
 const LEVELS: { id: AuthLevel; label: string }[] = [
   { id: "direct", label: "Direct (after a preview)" },
-  { id: "confirm", label: "Confirm with own code (Phase 3)" },
-  { id: "approval", label: "Admin approval (Phase 3)" },
+  { id: "confirm", label: "Confirm with own code" },
+  { id: "approval", label: "Admin approval" },
   { id: "off", label: "Off" },
 ];
 
@@ -153,6 +167,7 @@ function Editor({
   const [newType, setNewType] = useState("");
   const [admins, setAdmins] = useState<string[]>(p.admins);
   const [users, setUsers] = useState(p.users);
+  const [threshold, setThreshold] = useState(paiseToRupees(p.secondApprovalThresholdPaise));
   const [code, setCode] = useState("");
   const [msg, setMsg] = useState<{ kind: "bad" | "info"; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -183,13 +198,15 @@ function Editor({
       );
       if (Object.keys(kept).length) cleaned[u] = kept;
     }
+    const second = rupeesToPaise(threshold);
+    if (second === "bad") return `The second-approver amount "${threshold}" isn't an amount in rupees.`;
     return {
       superAdmin: p.superAdmin,
       admins,
       allowedVoucherTypes: types,
       operations,
       users: cleaned,
-      secondApprovalThresholdPaise: p.secondApprovalThresholdPaise,
+      secondApprovalThresholdPaise: second,
     };
   }
 
@@ -286,13 +303,11 @@ function Editor({
                         setOps({ ...ops, [k]: { ...ops[k], level: e.target.value as AuthLevel } })
                       }
                     >
-                      {LEVELS.filter((l) => k !== "create:party" || l.id === "direct" || l.id === "off").map(
-                        (l) => (
-                          <option key={l.id} value={l.id}>
-                            {l.label}
-                          </option>
-                        ),
-                      )}
+                      {levelsFor(k).map((l) => (
+                        <option key={l.id} value={l.id}>
+                          {l.label}
+                        </option>
+                      ))}
                     </select>
                   </td>
                   <td>
@@ -318,9 +333,22 @@ function Editor({
         </div>
       </section>
       <p className="muted" style={{ fontSize: 12, marginTop: -8 }}>
-        Confirm and Approval levels arrive with the Approval Centre (Phase 3); until then such entries are
-        refused. Modify, cancel and delete come then too, with fixed minimum levels.
+        Confirm: the person who asked confirms in the Approval Centre with their own code. Approval: an Admin
+        or the Super Admin approves with their code; nobody approves their own request. Changing, cancelling
+        and deleting what is already in Tally can never be set below Approval.
       </p>
+      <div className="field" style={{ maxWidth: 360 }}>
+        <label htmlFor="second-approver">Two approvers above (₹)</label>
+        <input
+          id="second-approver"
+          className="input num"
+          inputMode="decimal"
+          placeholder="Never"
+          disabled={!editable}
+          value={threshold}
+          onChange={(e) => setThreshold(e.target.value)}
+        />
+      </div>
 
       <section
         className="card"
@@ -389,8 +417,8 @@ function Editor({
       >
         <h2 id="ad-h">People</h2>
         <p className="muted">
-          Super Admin: <strong>{nameOf(p.superAdmin)}</strong>. Admins approve sensitive requests (from Phase
-          3).
+          Super Admin: <strong>{nameOf(p.superAdmin)}</strong>. Admins approve requests in the Approval
+          Centre.
         </p>
         {members
           .filter((m) => m.userId !== p.superAdmin && m.status === "active")
@@ -482,7 +510,7 @@ function Editor({
                 value={pl}
                 onChange={(e) => setPl(e.target.value as AuthLevel)}
               >
-                {LEVELS.map((l) => (
+                {levelsFor(pk).map((l) => (
                   <option key={l.id} value={l.id}>
                     {l.label}
                   </option>

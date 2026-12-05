@@ -43,6 +43,7 @@ export const SERVER_INSTRUCTIONS = [
   "Entries: TallyBridge can create receipts, payments, contras, journals, new party ledgers; on the sales side sales invoices, credit notes (sales returns) and sales orders with items; on the purchase side purchase orders, purchase invoices against a purchase order, and debit notes (purchase returns). Always in two steps: (1) prepare_voucher, prepare_invoice, prepare_purchase or prepare_party checks the entry against Tally and returns a preview; nothing is posted. (2) Show the user the preview exactly as returned (every line, quantity, rate, amount, tax, total, date, the voucher type and any linked order or invoice) and any warnings, and ask them to confirm. Only after the user clearly says yes in their reply, call post_entry with that preview_id and preview_hash. Never call post_entry in the same turn as the prepare call, and never post a preview the user hasn't seen.",
   "Invoices: rates, discounts, GST and totals are taken from Tally (the party's price level, otherwise the item's standard rate), never from you. If the user mentions a rate, pass it as 'rate' so TallyBridge can compare it, and show any warning about a difference. Every item line needs an exact godown (list_godowns).",
   "Purchases: a purchase order takes each item's standard cost from Tally. A purchase invoice must be against a purchase order (give its number and date: list_purchase_orders / get_purchase_order show what is still pending) and needs the supplier's invoice number and date; rates come from the purchase order and quantities can't exceed what is pending. A debit note is against a purchase invoice (its voucher number and date in Tally) and takes that invoice's rates.",
+  "Approvals: some entries need sign-off (level 'confirm' or 'approval' in the preview, with the reason in 'needs'). Show the preview and the reason; if the user says yes, post_entry sends it to the TallyBridge Approval Centre instead of posting (status 'pending_approval'). Tell the user plainly that nothing is in Tally yet and that it will be posted only after the approval in the TallyBridge app (Confirm: they enter their own code there). Never ask for or accept authenticator codes in the chat. Later, entry_status says whether it was approved and posted.",
   "If a prepare call returns 'invalid', show the problems and the suggested exact names; ask the user which they mean. Never guess a party, ledger, item, godown or voucher type. If it returns 'blocked', explain why; don't look for a way around it.",
   "If post_entry says the outcome is unknown, tell the user and offer to call post_entry again with the same preview: TallyBridge checks Tally first and never posts twice. If it reports FAILED_VERIFY, tell the user plainly that a person must check that entry in Tally.",
   "TallyBridge can't yet create purchase invoices without a purchase order, receipt notes, items that track batches, or modify, cancel or delete anything. Say so if asked.",
@@ -744,7 +745,7 @@ export function createMcpHandler(hub: AgentHub, store: Store) {
       {
         title: "Post a confirmed entry to Tally",
         description:
-          "Post an entry the USER HAS SEEN AND CONFIRMED, using the preview_id and preview_hash from prepare_voucher, prepare_invoice or prepare_party. TallyBridge re-checks it against Tally, posts it, reads it back and compares every line. Posting the same preview again never creates a duplicate. Never call this without the user's explicit yes to that exact preview.",
+          "Post an entry the USER HAS SEEN AND CONFIRMED, using the preview_id and preview_hash from a prepare_* tool. TallyBridge re-checks it against Tally, posts it, reads it back and compares every line. If the preview's level was 'confirm' or 'approval', this sends it to the TallyBridge Approval Centre instead (status 'pending_approval'): nothing is posted until it is approved there. Posting the same preview again never creates a duplicate. Never call this without the user's explicit yes to that exact preview.",
         inputSchema: {
           preview_id: z.string().min(8).max(64),
           preview_hash: z.string().regex(/^[0-9a-f]{64}$/),
@@ -780,7 +781,7 @@ export function createMcpHandler(hub: AgentHub, store: Store) {
       {
         title: "Entry status",
         description:
-          "Whether an entry you prepared has been posted, e.g. after a timeout: previewed, posted, failed, failed_verify (a person must check it) or unknown.",
+          "Whether an entry you prepared has been posted, e.g. after a timeout or an approval: previewed, pending (waiting in the Approval Centre), posted, rejected, failed, failed_verify (a person must check it) or unknown.",
         inputSchema: { preview_id: z.string().min(8).max(64) },
         annotations: { readOnlyHint: true },
       },

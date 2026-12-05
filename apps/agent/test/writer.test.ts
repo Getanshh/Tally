@@ -106,7 +106,8 @@ describe("writing is off unless the agent's own settings allow it", () => {
   it("entries above the Direct cap need an approval", async () => {
     await setup({ ...ON, directCapPaise: 5_000_000 });
     const p = await prepare(receipt());
-    expect(p).toMatchObject({ status: "blocked", level: "approval" });
+    expect(p).toMatchObject({ status: "ready", level: "approval" });
+    expect(String(p.summary)).toContain("Approval Centre");
   });
 });
 

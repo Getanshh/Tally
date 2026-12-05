@@ -22,6 +22,8 @@ import {
   formatRupees,
   issuesText,
   itemVoucherSentence,
+  roleOf,
+  type PolicyDecision,
   type AccountingVoucher,
   type ItemVoucher,
   type Checked,
@@ -42,7 +44,7 @@ import {
 } from "@tally-bridge/poster";
 import type { AgentPolicy, PostParams, PrepareParams, Proposal } from "@tally-bridge/protocol";
 import { TallyTimeoutError, TallyUnreachableError, type ImportResult } from "@tally-bridge/tally-client";
-import type { EntryRow, EntryStore } from "./entries";
+import type { ApprovalRow, EntryRow, EntryStore } from "./entries";
 import type { TallyService } from "./tally-service";
 
 export type WriteErrorCode =
@@ -62,6 +64,8 @@ export type WriteOutcome =
 type Normalized = AccountingVoucher | ItemVoucher | NewParty;
 
 const PREVIEW_MINUTES = 15;
+/** A request waiting in the Approval Centre lapses after this long. */
+export const APPROVAL_HOURS = 72;
 /** Raw XML kept in the history is capped so one entry can't bloat it. */
 const MAX_RAW = 20_000;
 
@@ -208,6 +212,9 @@ export class Writer {
     private readonly poster: Poster,
     /** The permission policy in force (changed only with the Super Admin's code). */
     private readonly policy: () => AgentPolicy = () => seedPolicy(local),
+    /** Tells the apps (through the cloud) who should look at the Approval Centre. Never Tally data. */
+    private readonly notify: (event: "approvalPending" | "approvalDecided", userIds: string[]) => void = () =>
+      undefined,
   ) {}
 
   /** What may be written, for status screens (no secrets in it). */
@@ -266,7 +273,7 @@ export class Writer {
     }
   }
 
-  private decide(n: Normalized, userId: string) {
+  private decide(n: Normalized, userId: string): PolicyDecision {
     const policy = this.policy();
     if (n.kind === "party")
       return decideWrite(this.local, { kind: "party", company: n.company, userId }, policy);
@@ -350,18 +357,22 @@ export class Writer {
       amountPaise: n.kind === "party" ? null : n.totalPaise,
       expiresAt,
     });
+    const signOff = decision.level !== "direct";
     return {
       ok: true,
       data: {
         status: "ready",
-        level: "direct",
+        level: decision.level,
+        ...(signOff ? { needs: decision.reason } : {}),
         previewId,
         previewHash: hash,
         expiresAt,
         company,
         preview: previewOf(n, ref),
         warnings: checked.warnings,
-        summary: `Preview only — nothing is in Tally yet: ${sentence(n)}. Show this to the user exactly and post it only if they say yes. The preview expires in ${PREVIEW_MINUTES} minutes.`,
+        summary: signOff
+          ? `Preview only — nothing is in Tally yet: ${sentence(n)}. ${decision.reason} Show this to the user exactly; if they say yes, post_entry sends it to the TallyBridge Approval Centre, and it is posted only after ${decision.level === "confirm" ? "they confirm it there with their own code" : "it is approved there"}. The preview expires in ${PREVIEW_MINUTES} minutes.`
+          : `Preview only — nothing is in Tally yet: ${sentence(n)}. Show this to the user exactly and post it only if they say yes. The preview expires in ${PREVIEW_MINUTES} minutes.`,
       },
       detail: {
         ...base,
@@ -419,6 +430,16 @@ export class Writer {
         };
       case "posting":
         return { ok: false, code: "BAD_REQUEST", message: "This entry is being posted right now.", detail };
+      case "pending":
+        return { ok: true, data: this.pendingData(entry), detail: { ...detail, outcome: "STILL_PENDING" } };
+      case "rejected":
+        return {
+          ok: false,
+          code: "NOT_ALLOWED",
+          message:
+            "This entry was rejected (or withdrawn, or it expired) in the Approval Centre. Nothing was posted.",
+          detail: { ...detail, outcome: "REJECTED" },
+        };
       case "previewed":
       case "failed":
         if (Date.parse(entry.expiresAt) < Date.now())
@@ -431,6 +452,18 @@ export class Writer {
         break;
       case "unknown":
         break; // allowed: we look for it in Tally before sending anything
+    }
+    // Needs a code in the Approval Centre: the user's "yes" sends it there; nothing is posted yet.
+    if (entry.status === "previewed" || entry.status === "failed") {
+      const decision = this.decide(entry.normalized as Normalized, entry.userId);
+      if (!decision.allowed)
+        return {
+          ok: false,
+          code: "POLICY_DENIED",
+          message: decision.reason,
+          detail: { ...detail, outcome: "POLICY_DENIED" },
+        };
+      if (decision.level !== "direct") return this.submitForApproval(entry, decision, detail);
     }
     const previous = entry.status;
     if (!this.entries.claim(entry.previewId, ["previewed", "failed", "unknown"]))
@@ -449,6 +482,7 @@ export class Writer {
     entry: EntryRow,
     previous: EntryRow["status"],
     detail: Record<string, unknown>,
+    approval: ApprovalRow | null = null,
   ): Promise<WriteOutcome> {
     const stored = entry.normalized as Normalized;
     const refuse = (
@@ -456,7 +490,9 @@ export class Writer {
       message: string,
       extra: Record<string, unknown> = {},
     ): WriteOutcome => {
-      this.entries.setStatus(entry.previewId, previous, entry.result);
+      // After an approval the request is used up: a changed entry needs a new request and approval.
+      if (approval) this.entries.setStatus(entry.previewId, "failed", { error: message });
+      else this.entries.setStatus(entry.previewId, previous, entry.result);
       return { ok: false, code, message, detail: { ...detail, ...extra } };
     };
 
@@ -474,9 +510,20 @@ export class Writer {
       );
     }
 
-    // 2. Policy, from the agent's own settings and current permissions, again.
+    // 2. Policy, from the agent's own settings and current permissions, again. Without an approval
+    //    only Direct may post; with one, the approval must cover what the policy asks for now.
     const decision = this.decide(stored, entry.userId);
     if (!decision.allowed) return refuse("POLICY_DENIED", decision.reason, { outcome: "POLICY_DENIED" });
+    if (!approval && decision.level !== "direct")
+      return refuse("POLICY_DENIED", decision.reason ?? "This entry needs approval.", {
+        outcome: "NEEDS_APPROVAL",
+      });
+    if (approval && !approvalCovers(approval, decision))
+      return refuse(
+        "POLICY_DENIED",
+        "Permissions became stricter after this request was approved, so the approval no longer covers it. Ask for it again.",
+        { outcome: "APPROVAL_INSUFFICIENT" },
+      );
 
     // 3. Re-check against FRESH masters and recompute; it must be exactly what the user saw.
     const checked = await this.check(entry.proposal as Proposal, stored.company, entry.reference, true);
@@ -656,17 +703,289 @@ export class Writer {
       failed: "Tally refused it; nothing was posted.",
       failed_verify: "In Tally, but it didn't match when read back. A person must check it.",
       unknown: "Tally didn't answer; it may or may not be in Tally. Posting it again checks Tally first.",
+      pending: "Waiting in the TallyBridge Approval Centre; nothing is in Tally yet.",
+      rejected: "Rejected (or withdrawn, or expired) in the Approval Centre; nothing was posted.",
     };
     return {
       ok: true,
       data: {
         previewId,
+        ...(e.status === "pending" ? this.pendingData(e) : {}),
+        ...(this.entries.approval(e.previewId)
+          ? { approval: this.approvalSummary(this.entries.approval(e.previewId)!) }
+          : {}),
         status: e.status,
         reference: e.reference,
         result: e.result,
-        summary: words[e.status],
+        summary: e.status === "pending" ? (this.pendingData(e).summary as string) : words[e.status],
       },
       detail: { previewId },
     };
   }
+
+  /* ------------------------------------------------------------- approvals */
+
+  private submitForApproval(
+    entry: EntryRow,
+    decision: Extract<PolicyDecision, { allowed: true }>,
+    detail: Record<string, unknown>,
+  ): WriteOutcome {
+    const level = decision.level as "confirm" | "approval";
+    const policy = this.policy();
+    const approvers =
+      level === "confirm"
+        ? [entry.userId]
+        : (decision.superAdminOnly ? [policy.superAdmin] : [policy.superAdmin, ...policy.admins]).filter(
+            (u): u is string => !!u && u !== entry.userId,
+          );
+    const needed = level === "confirm" ? 1 : decision.approvers;
+    if (approvers.length < needed)
+      return {
+        ok: false,
+        code: "POLICY_DENIED",
+        message:
+          level === "approval" && decision.superAdminOnly
+            ? "Only the Super Admin can approve this, and nobody approves their own request. Ask another person to request it, for the Super Admin to approve."
+            : `This needs ${needed} approver(s) other than you, but only ${approvers.length} person(s) can approve. The Super Admin can add Admins in Permissions.`,
+        detail: { ...detail, outcome: "NO_APPROVER" },
+      };
+    if (!this.entries.claim(entry.previewId, ["previewed", "failed"]))
+      return { ok: false, code: "BAD_REQUEST", message: "This entry is being handled right now.", detail };
+    const expiresAt = new Date(Date.now() + APPROVAL_HOURS * 3_600_000).toISOString();
+    this.entries.createApproval({
+      previewId: entry.previewId,
+      level,
+      needed,
+      superAdminOnly: decision.superAdminOnly,
+      requestedBy: entry.userId,
+      expiresAt,
+      reason: decision.reason ?? "",
+    });
+    this.entries.setStatus(entry.previewId, "pending", null);
+    this.notify("approvalPending", approvers);
+    const fresh = this.entries.get(entry.previewId)!;
+    return {
+      ok: true,
+      data: this.pendingData(fresh),
+      detail: { ...detail, outcome: "SENT_FOR_APPROVAL", level, needed, approvers, hash: entry.hash },
+    };
+  }
+
+  private pendingData(e: EntryRow): Record<string, unknown> {
+    const a = this.entries.approval(e.previewId);
+    const confirm = a?.level === "confirm";
+    return {
+      status: "pending_approval",
+      level: a?.level ?? "approval",
+      previewId: e.previewId,
+      reference: e.reference,
+      ...(a ? { approval: this.approvalSummary(a) } : {}),
+      summary: confirm
+        ? `Sent to the TallyBridge Approval Centre. Nothing is in Tally yet: the user must open the TallyBridge app and confirm it with their own authenticator code. They can then ask "did it go through?".`
+        : `Sent to the TallyBridge Approval Centre for approval (${a?.needed ?? 1} approver(s)). Nothing is in Tally yet; it is posted only after approval, and the user gets a TallyBridge notification. They can ask "did it go through?" later.`,
+    };
+  }
+
+  private approvalSummary(a: ApprovalRow) {
+    const approved = a.decisions.filter((d) => d.decision === "approve").length;
+    return {
+      level: a.level,
+      state: this.effectiveState(a),
+      needed: a.needed,
+      approved,
+      superAdminOnly: a.superAdminOnly,
+      expiresAt: a.expiresAt,
+      decisions: a.decisions.map(({ userId, at, decision, reason }) => ({
+        userId,
+        at,
+        decision,
+        ...(reason ? { reason } : {}),
+      })),
+    };
+  }
+
+  /** Lapse requests past their time (rejected, never posted). */
+  private effectiveState(a: ApprovalRow): ApprovalRow["state"] {
+    if (a.state === "pending" && Date.parse(a.expiresAt) < Date.now()) {
+      this.entries.setApprovalState(a.previewId, "expired");
+      const e = this.entries.get(a.previewId);
+      if (e?.status === "pending") this.entries.setStatus(a.previewId, "rejected", { error: "expired" });
+      return "expired";
+    }
+    return a.state;
+  }
+
+  /** May `userId` decide on this request? null = yes; otherwise why not. */
+  private whyNot(a: ApprovalRow, e: EntryRow, userId: string, approving: boolean): string | null {
+    const policy = this.policy();
+    const role = roleOf(policy, userId);
+    if (this.effectiveState(a) !== "pending") return "This request isn't waiting for a decision any more.";
+    if (e.status !== "pending") return "This request isn't waiting for a decision any more.";
+    if (a.level === "confirm") {
+      if (userId !== a.requestedBy) return "Only the person who asked can confirm this with their own code.";
+      return null;
+    }
+    if (!approving && userId === a.requestedBy) return null; // withdrawing your own request
+    if (userId === a.requestedBy) return "Nobody approves their own request.";
+    if (a.superAdminOnly && role !== "superAdmin") return "Only the Super Admin can approve this.";
+    if (role === "user") return "Only an Admin or the Super Admin can approve or reject requests.";
+    if (a.decisions.some((d) => d.userId === userId))
+      return "You have already approved this; a second approver must be someone else.";
+    return null;
+  }
+
+  /** The Approval Centre list for one person. */
+  approvalsFor(userId: string, filter: "toDecide" | "mine" | "recent", limit: number) {
+    const role = roleOf(this.policy(), userId);
+    const out: Record<string, unknown>[] = [];
+    for (const a of this.entries.approvals(500)) {
+      const e = this.entries.get(a.previewId);
+      if (!e) continue;
+      const state = this.effectiveState(a);
+      const mine = a.requestedBy === userId;
+      const canDecide = state === "pending" && this.whyNot({ ...a, state }, e, userId, true) === null;
+      if (filter === "toDecide" && !canDecide) continue;
+      if (filter === "mine" && !mine) continue;
+      if (filter === "recent" && !mine && role === "user") continue;
+      out.push({
+        previewId: a.previewId,
+        requestHash: e.hash,
+        requestedBy: a.requestedBy,
+        requestedAt: a.requestedAt,
+        reason: a.reason,
+        canDecide,
+        entryStatus: this.entries.get(a.previewId)!.status,
+        result: e.result,
+        preview: previewOf(e.normalized as Normalized, e.reference),
+        sentence: sentence(e.normalized as Normalized),
+        ...this.approvalSummary({ ...a, state }),
+      });
+      if (out.length >= limit) break;
+    }
+    return out;
+  }
+
+  /** Checks before the approver's code is verified (so a code isn't spent on a request they can't decide). */
+  canDecide(
+    previewId: string,
+    requestHash: string,
+    userId: string,
+    approving: boolean,
+  ): { ok: true } | { ok: false; code: "NOT_FOUND" | "STALE" | "NOT_ALLOWED"; message: string } {
+    const a = this.entries.approval(previewId);
+    const e = this.entries.get(previewId);
+    if (!a || !e) return { ok: false, code: "NOT_FOUND", message: "No such request." };
+    if (e.hash !== requestHash)
+      return {
+        ok: false,
+        code: "STALE",
+        message: "This isn't the request you looked at. Reload the Approval Centre.",
+      };
+    const why = this.whyNot(a, e, userId, approving);
+    return why ? { ok: false, code: "NOT_ALLOWED", message: why } : { ok: true };
+  }
+
+  /**
+   * Record an approval whose code the agent has just verified. With enough approvals the entry is
+   * re-checked against Tally and posted now (same steps as Direct, rule 7).
+   */
+  async approve(previewId: string, userId: string): Promise<WriteOutcome> {
+    const a = this.entries.approval(previewId)!;
+    const approvedSoFar = a.decisions.filter((d) => d.decision === "approve").length + 1;
+    const complete = approvedSoFar >= a.needed;
+    const ok = this.entries.addDecision(
+      previewId,
+      { userId, at: new Date().toISOString(), decision: "approve", codeChecked: true },
+      complete ? "approved" : "pending",
+    );
+    const detail: Record<string, unknown> = {
+      previewId,
+      approvedBy: userId,
+      codeChecked: true,
+      level: a.level,
+    };
+    if (!ok)
+      return {
+        ok: false,
+        code: "BAD_REQUEST",
+        message: "Someone decided on this request at the same moment. Reload.",
+        detail,
+      };
+    if (!complete) {
+      this.notify("approvalPending", []);
+      return {
+        ok: true,
+        data: {
+          status: "pending_approval",
+          approved: approvedSoFar,
+          needed: a.needed,
+          summary: `Approved by you. It needs ${a.needed - approvedSoFar} more approval(s) from someone else before it is posted.`,
+        },
+        detail: { ...detail, outcome: "APPROVAL_RECORDED" },
+      };
+    }
+    const entry = this.entries.get(previewId)!;
+    if (!this.entries.claim(previewId, ["pending"]))
+      return { ok: false, code: "BAD_REQUEST", message: "This entry is being posted right now.", detail };
+    const approval = this.entries.approval(previewId)!;
+    let out: WriteOutcome;
+    try {
+      out = await this.postClaimed(
+        entry,
+        "pending",
+        { ...detail, reference: entry.reference, kind: entry.kind },
+        approval,
+      );
+    } catch (err) {
+      this.entries.setStatus(previewId, "unknown", {
+        error: err instanceof Error ? err.message : String(err),
+      });
+      throw err;
+    }
+    this.notify("approvalDecided", [a.requestedBy]);
+    return out;
+  }
+
+  /** Reject (an approver) or withdraw (the requester). Never posted. */
+  reject(previewId: string, userId: string, reason: string): WriteOutcome {
+    const a = this.entries.approval(previewId)!;
+    const ok = this.entries.addDecision(
+      previewId,
+      { userId, at: new Date().toISOString(), decision: "reject", codeChecked: false, reason },
+      "rejected",
+    );
+    const detail = { previewId, rejectedBy: userId, reason, withdrawn: userId === a.requestedBy };
+    if (!ok)
+      return {
+        ok: false,
+        code: "BAD_REQUEST",
+        message: "Someone decided on this request at the same moment. Reload.",
+        detail,
+      };
+    this.entries.setStatus(previewId, "rejected", { rejectedBy: userId, reason });
+    if (userId !== a.requestedBy) this.notify("approvalDecided", [a.requestedBy]);
+    return {
+      ok: true,
+      data: {
+        status: "rejected",
+        summary:
+          userId === a.requestedBy
+            ? "Withdrawn. Nothing was posted."
+            : "Rejected. Nothing was posted; the requester is told.",
+      },
+      detail: { ...detail, outcome: userId === a.requestedBy ? "WITHDRAWN" : "REJECTED" },
+    };
+  }
+}
+
+/** Does a recorded approval cover what the policy requires now? */
+function approvalCovers(a: ApprovalRow, d: Extract<PolicyDecision, { allowed: true }>): boolean {
+  const approvals = a.decisions.filter((x) => x.decision === "approve" && x.codeChecked);
+  if (d.level === "direct") return approvals.length >= 1;
+  if (d.level === "confirm")
+    return approvals.some((x) => x.userId === a.requestedBy) || a.level === "approval";
+  // Approval now: a Confirm-level sign-off isn't enough.
+  if (a.level !== "approval") return false;
+  if (d.superAdminOnly && !a.superAdminOnly) return false;
+  return approvals.length >= d.approvers;
 }

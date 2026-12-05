@@ -17,7 +17,61 @@ export type EntryStatus =
   /** In Tally but the read-back differs: a person must look (never auto-fixed). */
   | "failed_verify"
   /** Tally didn't answer: it may or may not be in Tally. Checked by reference before any retry. */
-  | "unknown";
+  | "unknown"
+  /** Confirmed by the requester, waiting in the Approval Centre (Confirm or Approval level). */
+  | "pending"
+  /** Rejected (or withdrawn, or expired) in the Approval Centre; never posted. */
+  | "rejected";
+
+export interface ApprovalDecision {
+  userId: string;
+  at: string;
+  decision: "approve" | "reject";
+  /** Approvals: the agent checked this person's authenticator code. */
+  codeChecked: boolean;
+  reason?: string;
+}
+
+export interface ApprovalRow {
+  previewId: string;
+  level: "confirm" | "approval";
+  /** Different approvers needed (Confirm: the requester, 1). */
+  needed: number;
+  superAdminOnly: boolean;
+  requestedBy: string;
+  requestedAt: string;
+  expiresAt: string;
+  state: "pending" | "approved" | "rejected" | "expired";
+  decisions: ApprovalDecision[];
+  /** Why it needs sign-off, in plain words. */
+  reason: string;
+}
+
+interface ApprovalDbRow {
+  preview_id: string;
+  level: string;
+  needed: number;
+  super_admin_only: number;
+  requested_by: string;
+  requested_at: string;
+  expires_at: string;
+  state: string;
+  decisions: string;
+  reason: string;
+}
+
+const toApproval = (r: ApprovalDbRow): ApprovalRow => ({
+  previewId: r.preview_id,
+  level: r.level as ApprovalRow["level"],
+  needed: r.needed,
+  superAdminOnly: r.super_admin_only === 1,
+  requestedBy: r.requested_by,
+  requestedAt: r.requested_at,
+  expiresAt: r.expires_at,
+  state: r.state as ApprovalRow["state"],
+  decisions: JSON.parse(r.decisions) as ApprovalDecision[],
+  reason: r.reason,
+});
 
 export interface EntryRow {
   previewId: string;
@@ -77,6 +131,10 @@ export class EntryStore {
       proposal TEXT NOT NULL, normalized TEXT NOT NULL, hash TEXT NOT NULL, reference TEXT NOT NULL UNIQUE,
       amount_paise INTEGER, created_at TEXT NOT NULL, expires_at TEXT NOT NULL, status TEXT NOT NULL,
       result TEXT, updated_at TEXT NOT NULL)`);
+    db.exec(`CREATE TABLE IF NOT EXISTS approvals (
+      preview_id TEXT PRIMARY KEY REFERENCES entries(preview_id), level TEXT NOT NULL, needed INTEGER NOT NULL,
+      super_admin_only INTEGER NOT NULL, requested_by TEXT NOT NULL, requested_at TEXT NOT NULL,
+      expires_at TEXT NOT NULL, state TEXT NOT NULL, decisions TEXT NOT NULL, reason TEXT NOT NULL)`);
   }
 
   static async open(path: string): Promise<EntryStore> {
@@ -132,6 +190,65 @@ export class EntryStore {
     this.db
       .prepare("UPDATE entries SET status = ?, result = ?, updated_at = ? WHERE preview_id = ?")
       .run(status, result ? JSON.stringify(result) : null, new Date().toISOString(), previewId);
+  }
+
+  /* ------------------------------------------------------------ approvals */
+
+  createApproval(a: Omit<ApprovalRow, "state" | "decisions" | "requestedAt">): ApprovalRow {
+    this.db
+      .prepare(
+        `INSERT INTO approvals (preview_id, level, needed, super_admin_only, requested_by, requested_at, expires_at,
+         state, decisions, reason) VALUES (?,?,?,?,?,?,?,?,?,?)`,
+      )
+      .run(
+        a.previewId,
+        a.level,
+        a.needed,
+        a.superAdminOnly ? 1 : 0,
+        a.requestedBy,
+        new Date().toISOString(),
+        a.expiresAt,
+        "pending",
+        "[]",
+        a.reason,
+      );
+    return this.approval(a.previewId)!;
+  }
+
+  approval(previewId: string): ApprovalRow | null {
+    const r = this.db.prepare("SELECT * FROM approvals WHERE preview_id = ?").get(previewId) as
+      ApprovalDbRow | undefined;
+    return r ? toApproval(r) : null;
+  }
+
+  /** Newest first. */
+  approvals(limit = 200): ApprovalRow[] {
+    return (
+      this.db
+        .prepare("SELECT * FROM approvals ORDER BY requested_at DESC LIMIT ?")
+        .all(limit) as ApprovalDbRow[]
+    ).map(toApproval);
+  }
+
+  /**
+   * Add a decision to a still-pending request, atomically (compare-and-set on the decisions JSON so
+   * two approvers at the same moment can't both be lost or both count twice).
+   */
+  addDecision(previewId: string, d: ApprovalDecision, state: ApprovalRow["state"]): boolean {
+    const cur = this.approval(previewId);
+    if (!cur || cur.state !== "pending") return false;
+    const r = this.db
+      .prepare(
+        "UPDATE approvals SET decisions = ?, state = ? WHERE preview_id = ? AND state = 'pending' AND decisions = ?",
+      )
+      .run(JSON.stringify([...cur.decisions, d]), state, previewId, JSON.stringify(cur.decisions)) as {
+      changes: number | bigint;
+    };
+    return Number(r.changes) === 1;
+  }
+
+  setApprovalState(previewId: string, state: ApprovalRow["state"]): void {
+    this.db.prepare("UPDATE approvals SET state = ? WHERE preview_id = ?").run(state, previewId);
   }
 
   close(): void {

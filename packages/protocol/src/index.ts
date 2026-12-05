@@ -73,79 +73,6 @@ export const CodeEntrySchema = z.strictObject({
 });
 export type CodeEntry = z.infer<typeof CodeEntrySchema>;
 
-/**
- * How a write is authorised. The agent checks it against its own policy:
- * - direct:   no code; only if the policy allows this user/operation/amount (D19)
- * - confirm:  the requester's own code
- * - approval: one or two approvers' codes (never the requester's), D20
- */
-export const AuthorisationSchema = z.discriminatedUnion("level", [
-  z.strictObject({ level: z.literal("direct"), policyVersion: z.number().int().positive() }),
-  z.strictObject({
-    level: z.literal("confirm"),
-    policyVersion: z.number().int().positive(),
-    requester: CodeEntrySchema,
-  }),
-  z.strictObject({
-    level: z.literal("approval"),
-    policyVersion: z.number().int().positive(),
-    approvals: z.array(CodeEntrySchema).min(1).max(2),
-  }),
-]);
-export type Authorisation = z.infer<typeof AuthorisationSchema>;
-
-/* -------------------------------------------------------------- write operation */
-
-/** "delete" exists only at level "approval" by the Super Admin (D22); the agent checks the role. */
-export const WRITE_ACTIONS = ["create", "alter", "cancel", "delete"] as const;
-/** Actions on existing records: always need approval and the record's current ALTERID. */
-export const SENSITIVE_ACTIONS = ["alter", "cancel", "delete"] as const;
-const isSensitive = (a: string): boolean => (SENSITIVE_ACTIONS as readonly string[]).includes(a);
-export const WRITE_TARGETS = ["voucher", "ledger", "stockItem"] as const;
-
-export const ExecuteParamsSchema = z
-  .strictObject({
-    requestId: id,
-    requestedBy: userId,
-    action: z.enum(WRITE_ACTIONS),
-    target: z.enum(WRITE_TARGETS),
-    company: companyName,
-    /** SHA-256 (hex) of the canonical proposal JSON; the agent recomputes and compares it. */
-    proposalHash: z.string().regex(/^[0-9a-f]{64}$/),
-    /** For approval-level requests (Phase 3). Direct posts use the `post` operation instead. */
-    proposal: z.record(z.string(), z.unknown()),
-    /** For direct writes: the preview the user confirmed in Claude (from `prepare`). */
-    previewId: id.optional(),
-    /** For alter/cancel/delete: Tally's ALTERID when the request was made; refused if it changed. */
-    expectedAlterId: z.string().regex(/^\d+$/).optional(),
-    authorisation: AuthorisationSchema,
-  })
-  .superRefine((p, ctx) => {
-    if (isSensitive(p.action) && p.authorisation.level !== "approval") {
-      ctx.addIssue({
-        code: "custom",
-        message: "alter, cancel and delete always need level 'approval' (D18, D22)",
-      });
-    }
-    if (isSensitive(p.action) && p.expectedAlterId === undefined) {
-      ctx.addIssue({ code: "custom", message: "alter, cancel and delete need expectedAlterId" });
-    }
-    if (p.authorisation.level === "direct" && p.previewId === undefined) {
-      ctx.addIssue({ code: "custom", message: "direct writes must quote the previewId the user confirmed" });
-    }
-    if (p.authorisation.level === "approval") {
-      const people = p.authorisation.approvals.map((a) => a.userId);
-      if (people.includes(p.requestedBy))
-        ctx.addIssue({ code: "custom", message: "nobody approves their own request" });
-      if (new Set(people).size !== people.length)
-        ctx.addIssue({ code: "custom", message: "two approvals must be two people" });
-    }
-    if (p.authorisation.level === "confirm" && p.authorisation.requester.userId !== p.requestedBy) {
-      ctx.addIssue({ code: "custom", message: "confirm must be the requester's own code" });
-    }
-  });
-export type ExecuteParams = z.infer<typeof ExecuteParamsSchema>;
-
 /* -------------------------------------------------------------- proposals (Phase 2) */
 
 /** Rupees as Claude gives them: "100000", "1,00,000.50" or a number. The agent converts to paise. */
@@ -333,28 +260,11 @@ export const PostParamsSchema = z.strictObject({
 });
 export type PostParams = z.infer<typeof PostParamsSchema>;
 
-/** Approval Centre decision on a pending request. Approving needs the approver's code. */
-export const DecideParamsSchema = z.discriminatedUnion("decision", [
-  z.strictObject({
-    decision: z.literal("approve"),
-    requestId: id,
-    requestHash: z.string().regex(/^[0-9a-f]{64}$/),
-    approver: CodeEntrySchema,
-  }),
-  z.strictObject({
-    decision: z.literal("reject"),
-    requestId: id,
-    rejectedBy: userId,
-    reason: z.string().min(3).max(500),
-  }),
-]);
-export type DecideParams = z.infer<typeof DecideParamsSchema>;
-
 /* ------------------------------------------------------------ agent policy */
 
 /**
- * What the policy governs, one key per kind of entry (Phase 2). Modify/cancel/delete and master
- * changes join in Phase 3 with their fixed floors (rule 4).
+ * What the policy governs, one key per kind of entry. Changes to what is already in Tally have
+ * fixed floors (rule 4, D22): see LEVEL_FLOORS.
  */
 export const OPERATION_KEYS = [
   "create:receipt",
@@ -368,8 +278,26 @@ export const OPERATION_KEYS = [
   "create:purchase",
   "create:debitNote",
   "create:party",
+  "alter:voucher",
+  "cancel:voucher",
+  "delete:voucher",
+  "alter:ledger",
 ] as const;
 export type OperationKey = (typeof OPERATION_KEYS)[number];
+
+/**
+ * Operations that can never be looser than Approval (safety rule 4). Off is still allowed.
+ * Delete is further limited to the Super Admin as approver (D22), checked by the agent.
+ */
+export const LEVEL_FLOORS: Readonly<Partial<Record<OperationKey, "approval">>> = {
+  "alter:voucher": "approval",
+  "cancel:voucher": "approval",
+  "delete:voucher": "approval",
+  "alter:ledger": "approval",
+};
+/** Is this level allowed for this operation (respects the floors)? */
+export const levelAllowed = (key: OperationKey, level: AuthLevel): boolean =>
+  !LEVEL_FLOORS[key] || level === "approval" || level === "off";
 
 const paise = z.number().int().nonnegative().max(1e13);
 
@@ -407,13 +335,35 @@ export const AgentPolicySchema = z.strictObject({
   operations: z.strictObject(rulesShape),
   /** Per-person rules; only ever stricter than `operations`. */
   users: z.record(userId, z.strictObject(overrideShape)).default({}),
-  /** Above this amount an approval needs two approvers (D20, Phase 3). null = never. */
+  /** Above this amount an approval needs two approvers (D20). null = never. */
   secondApprovalThresholdPaise: paise.nullable(),
 });
 export type AgentPolicy = z.infer<typeof AgentPolicySchema>;
 
+/** Every rule (company and personal) respects the fixed floors. */
+function floorsRespected(
+  p: {
+    operations: Record<string, OperationRule>;
+    users: Record<string, Partial<Record<string, OperationRule>>>;
+  },
+  ctx: z.RefinementCtx,
+): void {
+  for (const key of OPERATION_KEYS) {
+    const rules = [p.operations[key], ...Object.values(p.users).map((u) => u[key])];
+    for (const r of rules)
+      if (r && !levelAllowed(key, r.level))
+        ctx.addIssue({ code: "custom", message: `${key} can't be below Approval (rule 4).` });
+  }
+}
+
 /** What the Super Admin edits; the agent fills in version, time and author. */
-export const PolicyDraftSchema = AgentPolicySchema.omit({ version: true, updatedAt: true, updatedBy: true });
+export const PolicyDraftSchema = AgentPolicySchema.omit({
+  version: true,
+  updatedAt: true,
+  updatedBy: true,
+}).superRefine(floorsRespected);
+/** The stored policy, with the floors checked. */
+export const CheckedAgentPolicySchema = AgentPolicySchema.superRefine(floorsRespected);
 export type PolicyDraft = z.infer<typeof PolicyDraftSchema>;
 
 /* ------------------------------------------------- devices and the secure channel */
@@ -486,6 +436,35 @@ export const SecureCallSchema = z.discriminatedUnion("call", [
   /** Super Admin only: a one-time pairing code for this person's new phone or computer. */
   z.strictObject({ call: z.literal("devices.invite"), userId, ...ownCode }),
   z.strictObject({ call: z.literal("devices.revoke"), deviceId: id }),
+  /** Approval Centre: requests waiting for me ("toDecide"), mine, or recent ones I may see. */
+  z.strictObject({
+    call: z.literal("approvals.list"),
+    filter: z.enum(["toDecide", "mine", "recent"]),
+    limit: z.number().int().min(1).max(100).default(50),
+  }),
+  /**
+   * Approve (with my code) or reject a pending request. Bound to the exact request: the hash the
+   * approver saw must still be the request's hash.
+   */
+  z.strictObject({
+    call: z.literal("approvals.decide"),
+    previewId: id,
+    requestHash: z.string().regex(/^[0-9a-f]{64}$/),
+    ...ownCode,
+  }),
+  z.strictObject({
+    call: z.literal("approvals.reject"),
+    previewId: id,
+    requestHash: z.string().regex(/^[0-9a-f]{64}$/),
+    reason: z.string().trim().min(3).max(500),
+  }),
+  /** The agent's full history (inside the encryption): everyone their own; Admins and the Super Admin all. */
+  z.strictObject({
+    call: z.literal("history.list"),
+    limit: z.number().int().min(1).max(500).default(100),
+    beforeSeq: z.number().int().positive().optional(),
+    userId: userId.optional(),
+  }),
 ]);
 export type SecureCall = z.infer<typeof SecureCallSchema>;
 export type SecureCallName = SecureCall["call"];
@@ -605,8 +584,6 @@ export const OperationSchema = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("history"), params: HistoryParamsSchema }),
   z.strictObject({ op: z.literal("prepare"), params: PrepareParamsSchema }),
   z.strictObject({ op: z.literal("post"), params: PostParamsSchema }),
-  z.strictObject({ op: z.literal("execute"), params: ExecuteParamsSchema }),
-  z.strictObject({ op: z.literal("decide"), params: DecideParamsSchema }),
   z.strictObject({ op: z.literal("pair"), params: PairParamsSchema }),
   z.strictObject({ op: z.literal("secure"), params: SecureParamsSchema }),
 ]);
@@ -618,8 +595,6 @@ export const OPERATION_NAMES = [
   "history",
   "prepare",
   "post",
-  "execute",
-  "decide",
   "pair",
   "secure",
 ] as const;
@@ -709,6 +684,10 @@ export const EventSchema = z.strictObject({
     "devicePaired",
     "deviceRevoked",
     "lowMemory",
+    /** An entry is waiting for approval. `detail` lists userIds to notify; never Tally data. */
+    "approvalPending",
+    /** A pending entry was approved and posted, rejected or failed. `detail`: requester userId. */
+    "approvalDecided",
   ]),
   at: z.iso.datetime(),
   detail: z.string().max(500).optional(),

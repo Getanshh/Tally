@@ -456,7 +456,7 @@ describe("the permission policy", () => {
         userId,
         "claude",
       );
-      return r.data as { status: string; summary: string };
+      return r.data as { status: string; level: string; summary: string };
     };
     expect((await prepare(ACCOUNTANT)).status).toBe("ready");
 
@@ -471,8 +471,8 @@ describe("the permission policy", () => {
     });
     expect(r.ok).toBe(true);
     // ₹1,000 is above the accountant's own ₹500 cap; the owner has no personal cap.
-    expect((await prepare(ACCOUNTANT)).status).toBe("blocked");
-    expect((await prepare(OWNER)).status).toBe("ready");
+    expect(await prepare(ACCOUNTANT)).toMatchObject({ status: "ready", level: "approval" });
+    expect(await prepare(OWNER)).toMatchObject({ status: "ready", level: "direct" });
 
     clock += 30_000;
     const off = draftOf(security.policy()!);

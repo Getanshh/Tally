@@ -148,7 +148,6 @@ const opNames: Record<string, string> = {
   "read:listVouchers": "Listed vouchers",
   "read:getVoucher": "Opened a voucher",
   health: "Health check",
-  execute: "Write request (refused: not available yet)",
   prepare: "Prepared an entry",
   post: "Posted an entry",
   pair: "Paired a device",
@@ -164,5 +163,10 @@ const opNames: Record<string, string> = {
   "secure:devices.list": "Listed devices",
   "secure:devices.invite": "Made a pairing code for someone",
   "secure:devices.revoke": "Removed a device",
+  "secure:approvals.decide": "Approved a request",
+  "secure:approvals.reject": "Rejected or withdrew a request",
+  "read:purchaseOrders": "Listed purchase orders",
+  "read:purchaseOrder": "Opened a purchase order",
+  "read:entryStatus": "Checked an entry",
 };
 export const opName = (op: string): string => opNames[op] ?? op;

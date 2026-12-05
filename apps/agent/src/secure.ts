@@ -25,7 +25,9 @@ import {
   type SecureResponse,
 } from "@tally-bridge/protocol";
 import { policyChangeProblems, roleOf, type WritePolicy } from "@tally-bridge/core";
+import type { History } from "./history";
 import type { AgentKeys } from "./keys";
+import type { Writer, WriteOutcome } from "./writer";
 import type { CodeCheck, Device, SecurityStore } from "./security";
 import { otpauthUri } from "./totp";
 
@@ -54,6 +56,24 @@ const fromCheck = (c: Exclude<CodeCheck, { ok: true }>): CallResult =>
     c.message,
   );
 
+/** What the Approval Centre needs from the Writer. */
+export type ApprovalDesk = Pick<Writer, "approvalsFor" | "canDecide" | "approve" | "reject">;
+
+export interface ChannelServices {
+  desk?: ApprovalDesk;
+  history?: History;
+}
+
+const fromWrite = (w: WriteOutcome): CallResult =>
+  w.ok
+    ? { ok: true, data: w.data, detail: w.detail }
+    : {
+        ok: false,
+        code: w.code === "NOT_ALLOWED" || w.code === "POLICY_DENIED" ? "NOT_ALLOWED" : "BAD_REQUEST",
+        message: w.message,
+        detail: { ...w.detail, writeError: w.code },
+      };
+
 export interface ChannelEvents {
   policyApplied?(version: number): void;
   devicePaired?(deviceId: string): void;
@@ -67,7 +87,13 @@ export class SecureChannel {
     private readonly local: WritePolicy,
     private readonly now: () => number = Date.now,
     private readonly events: ChannelEvents = {},
+    private services: ChannelServices = {},
   ) {}
+
+  /** Attach the Writer and history after they are made (they and the channel refer to each other). */
+  attach(services: ChannelServices): void {
+    this.services = { ...this.services, ...services };
+  }
 
   /** No app paired yet: the Tally computer shows a pairing code for the first one. */
   get pairingOpen(): boolean {
@@ -348,6 +374,51 @@ export class SecureChannel {
           ok: true,
           data: { pairingCode: pc.code, userId: c.userId, expiresAt: pc.expiresAt },
           detail: { invited: c.userId, expiresAt: pc.expiresAt },
+        };
+      }
+
+      case "approvals.list": {
+        const desk = this.services.desk;
+        if (!desk) return refuse("INTERNAL", "The Approval Centre isn't available on this agent.");
+        return { ok: true, data: { requests: desk.approvalsFor(me, c.filter, c.limit), role } };
+      }
+
+      case "approvals.decide": {
+        const desk = this.services.desk;
+        if (!desk) return refuse("INTERNAL", "The Approval Centre isn't available on this agent.");
+        const can = desk.canDecide(c.previewId, c.requestHash, me, true);
+        if (!can.ok) return refuse(can.code, can.message);
+        const check = this.store.verifyCode(me, c.code);
+        if (!check.ok) {
+          const r = fromCheck(check);
+          return { ...r, detail: { previewId: c.previewId, codeChecked: false } } as CallResult;
+        }
+        return fromWrite(await desk.approve(c.previewId, me));
+      }
+
+      case "approvals.reject": {
+        const desk = this.services.desk;
+        if (!desk) return refuse("INTERNAL", "The Approval Centre isn't available on this agent.");
+        const can = desk.canDecide(c.previewId, c.requestHash, me, false);
+        if (!can.ok) return refuse(can.code, can.message);
+        return fromWrite(desk.reject(c.previewId, me, c.reason));
+      }
+
+      case "history.list": {
+        const history = this.services.history;
+        if (!history) return refuse("INTERNAL", "The history isn't available on this agent.");
+        // Users see their own history; Admins and the Super Admin everyone's (D27).
+        const userId = role === "user" ? me : c.userId;
+        return {
+          ok: true,
+          data: {
+            entries: history.list({
+              limit: c.limit,
+              ...(c.beforeSeq !== undefined ? { beforeSeq: c.beforeSeq } : {}),
+              ...(userId !== undefined ? { userId } : {}),
+            }),
+            intact: role === "user" ? null : history.verify() === null,
+          },
         };
       }
 

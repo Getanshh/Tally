@@ -13,7 +13,7 @@ import { loadAgentKeys, type AgentKeys } from "./keys";
 import { SecurityStore } from "./security";
 import { SecureChannel } from "./secure";
 
-export const AGENT_VERSION = "0.2.0";
+export const AGENT_VERSION = "0.3.0";
 
 export interface AgentOptions {
   cloudUrl: string;
@@ -79,14 +79,22 @@ export async function startAgent(o: AgentOptions): Promise<RunningAgent> {
     if (!p) throw new Error("The agent's permission policy is missing.");
     return p;
   };
-  const writer = new Writer(tally, entries, local, new Poster(tally.transport), currentPolicy);
   // eslint-disable-next-line prefer-const -- the channel reports events through the connection made after it
   let connection: AgentConnection;
+  const writer = new Writer(
+    tally,
+    entries,
+    local,
+    new Poster(tally.transport),
+    currentPolicy,
+    (event, userIds) => connection.event(event, userIds.join(",")),
+  );
   const channel = new SecureChannel(security, keys, local, Date.now, {
     policyApplied: (v) => connection.event("policyApplied", `version ${v}`),
     devicePaired: () => connection.event("devicePaired"),
     deviceRevoked: () => connection.event("deviceRevoked"),
   });
+  channel.attach({ desk: writer, history });
   const handler = new RequestHandler(tally, history, writer, channel);
   connection = new AgentConnection(
     {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   AgentToCloudSchema,
+  LEVEL_FLOORS,
   OPERATION_KEYS,
   OPERATION_NAMES,
   PolicyDraftSchema,
@@ -12,7 +13,6 @@ const now = "2026-12-04T10:00:00.000Z";
 const req = (operation: unknown) =>
   JSON.stringify({ type: "request", id: "req_12345678", sentAt: now, operation });
 const ok = (operation: unknown) => parseCloudToAgent(req(operation)).ok;
-const code = (userId: string) => ({ userId, code: "123456", at: now });
 
 describe("read operations", () => {
   it("accepts health and allow-listed exports", () => {
@@ -48,8 +48,6 @@ describe("read operations", () => {
       "history",
       "prepare",
       "post",
-      "execute",
-      "decide",
       "pair",
       "secure",
     ]);
@@ -88,128 +86,38 @@ describe("read operations", () => {
   });
 });
 
-describe("execute (writes)", () => {
-  const base = {
-    requestId: "req_abcdefgh",
-    requestedBy: "user_member1",
-    target: "voucher",
-    company: "X TEST",
-    proposalHash: "a".repeat(64),
-    proposal: { voucherType: "Purchase Order" },
-  };
-  const exec = (params: object) => ok({ op: "execute", params: { ...base, ...params } });
-
-  it("allows create at every level", () => {
+describe("no plaintext approvals", () => {
+  it("execute and decide don't exist: approvals and codes travel only inside the encrypted channel", () => {
+    expect(ok({ op: "execute", params: {} })).toBe(false);
+    expect(ok({ op: "decide", params: { decision: "approve" } })).toBe(false);
+    const sealed = (body: unknown) =>
+      SecureRequestSchema.safeParse({ nonce: "n_12345678", at: now, body }).success;
+    const hash = "c".repeat(64);
     expect(
-      exec({
-        action: "create",
-        previewId: "prev_12345678",
-        authorisation: { level: "direct", policyVersion: 3 },
+      sealed({ call: "approvals.decide", previewId: "pv_12345678", requestHash: hash, code: "123456" }),
+    ).toBe(true);
+    expect(sealed({ call: "approvals.decide", previewId: "pv_12345678", requestHash: hash })).toBe(false);
+    expect(
+      sealed({ call: "approvals.decide", previewId: "pv_12345678", requestHash: hash, code: "12345" }),
+    ).toBe(false);
+    expect(
+      sealed({
+        call: "approvals.reject",
+        previewId: "pv_12345678",
+        requestHash: hash,
+        reason: "wrong party",
       }),
     ).toBe(true);
-    expect(
-      exec({
-        action: "create",
-        authorisation: { level: "confirm", policyVersion: 3, requester: code("user_member1") },
-      }),
-    ).toBe(true);
-    expect(
-      exec({
-        action: "create",
-        authorisation: { level: "approval", policyVersion: 3, approvals: [code("user_admin1")] },
-      }),
-    ).toBe(true);
-    expect(
-      exec({
-        action: "create",
-        authorisation: {
-          level: "approval",
-          policyVersion: 3,
-          approvals: [code("user_admin1"), code("user_apprv1")],
-        },
-      }),
-    ).toBe(true);
-  });
-
-  it("delete exists only with approval and the expected ALTERID (D22)", () => {
-    const approval = { level: "approval", policyVersion: 3, approvals: [code("user_admin1")] };
-    expect(exec({ action: "delete", expectedAlterId: "227451", authorisation: approval })).toBe(true);
-    expect(exec({ action: "delete", authorisation: approval })).toBe(false);
-    expect(
-      exec({
-        action: "delete",
-        expectedAlterId: "1",
-        previewId: "prev_12345678",
-        authorisation: { level: "direct", policyVersion: 3 },
-      }),
-    ).toBe(false);
-  });
-
-  it("direct writes must quote the confirmed preview", () => {
-    expect(exec({ action: "create", authorisation: { level: "direct", policyVersion: 3 } })).toBe(false);
-  });
-
-  it("alter and cancel need approval and the expected ALTERID (D18)", () => {
-    const approval = { level: "approval", policyVersion: 3, approvals: [code("user_admin1")] };
-    expect(exec({ action: "alter", expectedAlterId: "227451", authorisation: approval })).toBe(true);
-    expect(exec({ action: "cancel", expectedAlterId: "227451", authorisation: approval })).toBe(true);
-    expect(exec({ action: "alter", authorisation: approval })).toBe(false);
-    expect(
-      exec({ action: "cancel", expectedAlterId: "1", authorisation: { level: "direct", policyVersion: 3 } }),
-    ).toBe(false);
-    expect(
-      exec({
-        action: "alter",
-        expectedAlterId: "1",
-        authorisation: { level: "confirm", policyVersion: 3, requester: code("user_member1") },
-      }),
-    ).toBe(false);
-  });
-
-  it("nobody approves their own request, and two approvals are two people (D20)", () => {
-    expect(
-      exec({
-        action: "create",
-        authorisation: { level: "approval", policyVersion: 3, approvals: [code("user_member1")] },
-      }),
-    ).toBe(false);
-    expect(
-      exec({
-        action: "create",
-        authorisation: {
-          level: "approval",
-          policyVersion: 3,
-          approvals: [code("user_admin1"), code("user_admin1")],
-        },
-      }),
-    ).toBe(false);
-  });
-
-  it("confirm must be the requester's own code", () => {
-    expect(
-      exec({
-        action: "create",
-        authorisation: { level: "confirm", policyVersion: 3, requester: code("user_other1") },
-      }),
-    ).toBe(false);
-  });
-
-  it("codes are 6 digits", () => {
-    expect(
-      exec({
-        action: "create",
-        authorisation: {
-          level: "confirm",
-          policyVersion: 3,
-          requester: { userId: "user_member1", code: "12345", at: now },
-        },
-      }),
-    ).toBe(false);
+    expect(sealed({ call: "approvals.reject", previewId: "pv_12345678", requestHash: hash })).toBe(false);
+    expect(sealed({ call: "approvals.list", filter: "toDecide" })).toBe(true);
+    expect(sealed({ call: "history.list" })).toBe(true);
   });
 });
 
 describe("agent policy and the secure channel", () => {
-  const rules = Object.fromEntries(OPERATION_KEYS.map((k) => [k, { level: "direct", directCapPaise: null }]));
+  const rules = Object.fromEntries(
+    OPERATION_KEYS.map((k) => [k, { level: LEVEL_FLOORS[k] ?? "direct", directCapPaise: null }]),
+  );
   const draft = {
     superAdmin: "user_admin1",
     admins: ["user_apprv1"],
@@ -318,44 +226,14 @@ describe("prepare and decide", () => {
     expect(ok({ op: "post", params: { ...base, previewHash: "d".repeat(64), proposal: {} } })).toBe(false);
   });
 
-  it("approve needs the approver's code and the request hash; reject needs a reason", () => {
-    expect(
-      ok({
-        op: "decide",
-        params: {
-          decision: "approve",
-          requestId: "req_abcdefgh",
-          requestHash: "c".repeat(64),
-          approver: code("user_admin1"),
-        },
-      }),
-    ).toBe(true);
-    expect(
-      ok({
-        op: "decide",
-        params: { decision: "approve", requestId: "req_abcdefgh", requestHash: "c".repeat(64) },
-      }),
-    ).toBe(false);
-    expect(
-      ok({
-        op: "decide",
-        params: {
-          decision: "reject",
-          requestId: "req_abcdefgh",
-          rejectedBy: "user_admin1",
-          reason: "wrong party",
-        },
-      }),
-    ).toBe(true);
-    expect(
-      ok({
-        op: "decide",
-        params: { decision: "reject", requestId: "req_abcdefgh", rejectedBy: "user_admin1" },
-      }),
-    ).toBe(false);
-  });
-  it("the policy has no delete, alter or cancel keys: those come with their fixed floors (D22)", () => {
-    expect(OPERATION_KEYS.some((k) => /^(alter|cancel|delete):/.test(k))).toBe(false);
+  it("the sensitive operations are in the policy with an Approval floor (rule 4, D22)", () => {
+    expect(Object.keys(LEVEL_FLOORS).sort()).toEqual([
+      "alter:ledger",
+      "alter:voucher",
+      "cancel:voucher",
+      "delete:voucher",
+    ]);
+    for (const k of Object.keys(LEVEL_FLOORS)) expect(OPERATION_KEYS).toContain(k);
   });
 });
 

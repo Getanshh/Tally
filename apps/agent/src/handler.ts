@@ -1,8 +1,8 @@
 /**
  * Turns one cloud request into one response, and records it in the agent's history.
- * Reads; `prepare` and `post` for Direct entries, decided by the Writer; `pair` and `secure` for
- * the apps' end-to-end encrypted channel (devices, authenticators, permissions).
- * Approval operations (execute, decide) are refused until Phase 3.
+ * Reads; `prepare` and `post` for entries, decided by the Writer (Direct posts at once; Confirm and
+ * Approval go to the Approval Centre); `pair` and `secure` for the apps' end-to-end encrypted
+ * channel (devices, authenticators, permissions, approvals with codes, the full history).
  */
 import { TallyError, TallyTimeoutError, TallyUnreachableError } from "@tally-bridge/tally-client";
 import type { Request, Response } from "@tally-bridge/protocol";
@@ -13,7 +13,8 @@ import type { Writer, WriteOutcome } from "./writer";
 
 type ErrorCode = NonNullable<Response["error"]>["code"];
 
-const NOT_YET = new Set(["execute", "decide"]);
+/** Lists the apps poll: not worth a history entry each time. */
+const QUIET = new Set(["secure:approvals.list", "secure:history.list"]);
 
 export class RequestHandler {
   constructor(
@@ -30,7 +31,7 @@ export class RequestHandler {
     let historyOp: string | null = null;
     const done = (ok: boolean, data?: unknown, error?: { code: ErrorCode; message: string }): Response => {
       const durationMs = Date.now() - started;
-      if (op.op !== "history") {
+      if (op.op !== "history" && !(ok && historyOp && QUIET.has(historyOp))) {
         const refused = error?.code === "NOT_ALLOWED" || error?.code === "POLICY_DENIED";
         this.history.append({
           userId: req.actor?.userId ?? null,
@@ -62,12 +63,6 @@ export class RequestHandler {
     };
 
     try {
-      if (NOT_YET.has(op.op)) {
-        return done(false, undefined, {
-          code: "NOT_ALLOWED",
-          message: "Approvals and policy changes arrive in a later version of TallyBridge.",
-        });
-      }
       switch (op.op) {
         case "health":
           return done(true, { ...(await this.tally.health()), writes: this.writer.policySummary });
@@ -96,13 +91,26 @@ export class RequestHandler {
         case "secure":
           return fromChannel(await this.channel.secure(op.params, req.actor));
         case "history":
+          // Through the cloud, readable: only who did what and when, no Tally data (D26). The full
+          // history (entries, amounts, XML) goes to paired apps through the encrypted channel.
           return done(
             true,
-            this.history.list({
-              limit: op.params.limit,
-              ...(op.params.beforeSeq !== undefined ? { beforeSeq: op.params.beforeSeq } : {}),
-              ...(op.params.userId !== undefined ? { userId: op.params.userId } : {}),
-            }),
+            this.history
+              .list({
+                limit: op.params.limit,
+                ...(op.params.beforeSeq !== undefined ? { beforeSeq: op.params.beforeSeq } : {}),
+                ...(op.params.userId !== undefined ? { userId: op.params.userId } : {}),
+              })
+              .map((e) => ({
+                seq: e.seq,
+                at: e.at,
+                userId: e.userId,
+                via: e.via,
+                source: e.source,
+                op: e.op,
+                status: e.status,
+                durationMs: e.durationMs,
+              })),
           );
         default:
           return done(false, undefined, {

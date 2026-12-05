@@ -17,7 +17,7 @@ import type {
   OperationRule,
   PolicyDraft,
 } from "@tally-bridge/protocol";
-import { OPERATION_KEYS } from "@tally-bridge/protocol";
+import { LEVEL_FLOORS, OPERATION_KEYS, levelAllowed } from "@tally-bridge/protocol";
 import { formatRupees } from "./money";
 
 export interface WritePolicy {
@@ -52,9 +52,11 @@ export function seedPolicy(local: WritePolicy, now = new Date().toISOString()): 
   const operations = Object.fromEntries(
     OPERATION_KEYS.map((k): [OperationKey, OperationRule] => [
       k,
-      k === "create:party"
-        ? { level: local.partyCreation, directCapPaise: null }
-        : { level: "direct", directCapPaise: local.directCapPaise },
+      LEVEL_FLOORS[k]
+        ? { level: "approval", directCapPaise: null }
+        : k === "create:party"
+          ? { level: local.partyCreation, directCapPaise: null }
+          : { level: "direct", directCapPaise: local.directCapPaise },
     ]),
   ) as Record<OperationKey, OperationRule>;
   return {
@@ -118,6 +120,13 @@ export function policyChangeProblems(current: AgentPolicy, draft: PolicyDraft, b
   if (new Set(draft.admins).size !== draft.admins.length) problems.push("An Admin is listed twice.");
   const types = draft.allowedVoucherTypes.map((t) => t.toLowerCase());
   if (new Set(types).size !== types.length) problems.push("A voucher type is listed twice.");
+  for (const key of OPERATION_KEYS)
+    if (!levelAllowed(key, draft.operations[key].level))
+      problems.push(`${key} can't be set below Approval (safety rule 4).`);
+  if (draft.secondApprovalThresholdPaise !== null && draft.admins.length < 1)
+    problems.push(
+      "Two approvers above the threshold need at least one Admin besides the Super Admin: add an Admin first.",
+    );
   for (const [user, rules] of Object.entries(draft.users)) {
     for (const key of OPERATION_KEYS) {
       const own = rules[key];
@@ -133,8 +142,21 @@ export function policyChangeProblems(current: AgentPolicy, draft: PolicyDraft, b
 /* ------------------------------------------------------------------- decisions */
 
 export type PolicyDecision =
-  | { allowed: true; level: "direct"; operation: OperationKey }
-  | { allowed: false; level: "off" | "confirm" | "approval"; reason: string };
+  | {
+      allowed: true;
+      level: "direct" | "confirm" | "approval";
+      operation: OperationKey;
+      /** Approval: how many different approvers (two above the threshold, D20). */
+      approvers: 0 | 1 | 2;
+      /** Delete: only the Super Admin may approve (D22). */
+      superAdminOnly: boolean;
+      /** Why it needs more than Direct, in plain words. */
+      reason: string | null;
+    }
+  | { allowed: false; level: "off"; reason: string };
+
+/** A change to something already in Tally (Phase 3): fixed floors, rule 4. */
+export type ChangeOperation = "alter:voucher" | "cancel:voucher" | "delete:voucher" | "alter:ledger";
 
 export type WriteRequest = { company: string; userId?: string } & (
   | {
@@ -145,20 +167,34 @@ export type WriteRequest = { company: string; userId?: string } & (
     }
   | { kind: "itemVoucher"; voucherClass: InventoryVoucherClass; voucherType: string; amountPaise: number }
   | { kind: "party" }
+  | {
+      kind: "change";
+      operation: ChangeOperation;
+      /** Vouchers: their type (must be allowed); null for ledgers. */
+      voucherType: string | null;
+      /** Amount of the voucher (before or after, whichever is larger); 0 for ledgers. */
+      amountPaise: number;
+    }
 );
 
 export function operationKeyFor(req: WriteRequest): OperationKey {
-  return req.kind === "party" ? "create:party" : `create:${req.voucherClass}`;
+  if (req.kind === "party") return "create:party";
+  if (req.kind === "change") return req.operation;
+  return `create:${req.voucherClass}`;
 }
 
-const LEVEL_WORDS: Record<"confirm" | "approval", string> = {
-  confirm: "your own authenticator code",
-  approval: "an Admin's approval",
+const WHAT: Record<ChangeOperation, string> = {
+  "alter:voucher": "Changing vouchers",
+  "cancel:voucher": "Cancelling vouchers",
+  "delete:voucher": "Deleting vouchers",
+  "alter:ledger": "Changing ledgers",
 };
 
 /**
- * May this entry post now, at level Direct? The local settings first (they can't be loosened),
- * then the permission policy. Confirm and Approval are refused until the Approval Centre (Phase 3).
+ * May this entry be written, and what does it need? The local settings first (they can't be
+ * loosened), then the permission policy: Direct (after a preview), Confirm (the requester's own
+ * code) or Approval (an Admin's or the Super Admin's code; two people above the threshold; only
+ * the Super Admin for a delete). Above a Direct cap an entry needs approval.
  */
 export function decideWrite(
   local: WritePolicy,
@@ -187,16 +223,24 @@ export function decideWrite(
       reason: `"${req.company}" isn't a TEST company. During development TallyBridge only writes to TEST companies.`,
     };
   }
-  if (req.kind !== "party" && !policy.allowedVoucherTypes.includes(req.voucherType)) {
+  const voucherType = req.kind === "party" ? null : req.voucherType;
+  if (voucherType !== null && !policy.allowedVoucherTypes.includes(voucherType)) {
     return {
       allowed: false,
       level: "off",
-      reason: `TallyBridge isn't allowed to create "${req.voucherType}" vouchers. The Super Admin can allow it in Permissions.`,
+      reason: `TallyBridge isn't allowed to work with "${voucherType}" vouchers. The Super Admin can allow it in Permissions.`,
     };
   }
   const operation = operationKeyFor(req);
-  const rule = effectiveRule(policy, operation, req.userId);
-  const what = req.kind === "party" ? "Creating parties" : `Creating ${req.voucherClass} entries`;
+  let rule = effectiveRule(policy, operation, req.userId);
+  // A stored rule below the floor (an old or edited policy) is treated as Approval, never looser.
+  if (!levelAllowed(operation, rule.level)) rule = { level: "approval", directCapPaise: null };
+  const what =
+    req.kind === "party"
+      ? "Creating parties"
+      : req.kind === "change"
+        ? WHAT[req.operation]
+        : `Creating ${req.voucherClass} entries`;
   if (rule.level === "off") {
     return {
       allowed: false,
@@ -204,19 +248,42 @@ export function decideWrite(
       reason: `${what} through TallyBridge is switched off in Permissions.`,
     };
   }
-  if (rule.level !== "direct") {
+  const amount = req.kind === "party" ? 0 : req.amountPaise;
+  const superAdminOnly = operation === "delete:voucher";
+  const approval = (reason: string): PolicyDecision => ({
+    allowed: true,
+    level: "approval",
+    operation,
+    approvers:
+      !superAdminOnly &&
+      policy.secondApprovalThresholdPaise !== null &&
+      amount > policy.secondApprovalThresholdPaise
+        ? 2
+        : 1,
+    superAdminOnly,
+    reason,
+  });
+  if (rule.level === "approval")
+    return approval(
+      superAdminOnly
+        ? `${what} needs the Super Admin's approval with their authenticator code.`
+        : `${what} needs approval by an Admin or the Super Admin.`,
+    );
+  if (rule.level === "confirm")
     return {
-      allowed: false,
-      level: rule.level,
-      reason: `${what} needs ${LEVEL_WORDS[rule.level]}. Approvals arrive in a later version of TallyBridge; nothing was posted.`,
+      allowed: true,
+      level: "confirm",
+      operation,
+      approvers: 0,
+      superAdminOnly: false,
+      reason: `${what} needs the requester's own authenticator code in the TallyBridge app.`,
     };
-  }
-  if (req.kind !== "party" && rule.directCapPaise !== null && req.amountPaise > rule.directCapPaise) {
-    return {
-      allowed: false,
-      level: "approval",
-      reason: `${formatRupees(req.amountPaise)} is above the ${formatRupees(rule.directCapPaise)} limit for entries without approval. Approvals arrive in a later version; nothing was posted.`,
-    };
-  }
-  return { allowed: true, level: "direct", operation };
+  if (rule.directCapPaise !== null && amount > rule.directCapPaise)
+    return approval(
+      `${formatRupees(amount)} is above the ${formatRupees(rule.directCapPaise)} limit for entries without approval, so an Admin must approve it.`,
+    );
+  return { allowed: true, level: "direct", operation, approvers: 0, superAdminOnly: false, reason: null };
 }
+
+/** Needs approval or confirmation before it is written. */
+export const needsSignOff = (d: PolicyDecision): boolean => d.allowed && d.level !== "direct";

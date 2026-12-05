@@ -232,26 +232,21 @@ describe("agent enrolment and relay", () => {
     expect(r.body.agentOffline).toBe(true);
   });
 
-  it("the agent refuses writes in Phase 1 whatever the cloud sends", async () => {
+  it("the agent refuses a write the cloud makes up: no preview, no post", async () => {
     const res = await cloud.hub.request(
       A.companyId,
       {
-        op: "execute",
+        op: "post",
         params: {
           requestId: "req_abcdefgh",
           requestedBy: A.userId,
-          action: "create",
-          target: "voucher",
-          company: "Charliee TEST (Synthetic)",
-          proposalHash: "a".repeat(64),
-          proposal: {},
-          previewId: "prev_12345678",
-          authorisation: { level: "direct", policyVersion: 1 },
+          previewId: "pv_madeupbycloud",
+          previewHash: "a".repeat(64),
         },
       },
       { userId: A.userId, via: "system" },
     );
-    expect(res).toMatchObject({ ok: false, error: { code: "NOT_ALLOWED" } });
+    expect(res).toMatchObject({ ok: false, error: { code: "BAD_REQUEST" } });
   });
 
   it("activity comes from the agent's own history", async () => {
@@ -259,8 +254,12 @@ describe("agent enrolment and relay", () => {
     expect(r.status).toBe(200);
     const ops = r.body.entries.map((e: { op: string }) => e.op);
     expect(ops).toContain("read:searchLedgers");
-    expect(ops).toContain("execute");
-    expect(r.body.entries.find((e: { op: string }) => e.op === "execute").status).toBe("refused");
+    expect(ops).toContain("post");
+    const post = r.body.entries.find((e: { op: string }) => e.op === "post");
+    expect(post.status).toBe("error");
+    // Through the cloud the history has no Tally data: no details, no error text.
+    expect(post.detail).toBeUndefined();
+    expect(post.error).toBeUndefined();
     expect(agent.history.verify()).toBeNull();
   });
 });

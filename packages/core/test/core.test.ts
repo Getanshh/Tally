@@ -301,7 +301,14 @@ describe("write policy", () => {
     expect(decideWrite(DEFAULT_WRITE_POLICY, v())).toMatchObject({ allowed: false, level: "off" });
   });
   it("allows only listed companies and voucher types, and only TEST companies in development", () => {
-    expect(decideWrite(on, v())).toEqual({ allowed: true, level: "direct", operation: "create:receipt" });
+    expect(decideWrite(on, v())).toEqual({
+      allowed: true,
+      level: "direct",
+      operation: "create:receipt",
+      approvers: 0,
+      superAdminOnly: false,
+      reason: null,
+    });
     expect(decideWrite(on, v({ company: "Other TEST" })).allowed).toBe(false);
     expect(decideWrite(on, v({ voucherType: "Payment" })).allowed).toBe(false);
     expect(decideWrite(on, v({ company: "Demo Live" })).allowed).toBe(false);
@@ -311,8 +318,9 @@ describe("write policy", () => {
   });
   it("entries above the cap need an approval", () => {
     expect(decideWrite({ ...on, directCapPaise: 99 }, v())).toMatchObject({
-      allowed: false,
+      allowed: true,
       level: "approval",
+      approvers: 1,
     });
   });
   it("parties: direct by default, can be switched off", () => {
@@ -332,22 +340,29 @@ describe("write policy", () => {
       expect(base.version).toBe(1);
       expect(base.allowedVoucherTypes).toEqual(["Receipt"]);
       expect(base.operations["create:sales"]).toEqual({ level: "direct", directCapPaise: null });
+      expect(base.operations["delete:voucher"]).toEqual({ level: "approval", directCapPaise: null });
+      expect(base.operations["alter:ledger"].level).toBe("approval");
       expect(seedPolicy({ ...on, partyCreation: "off" }).operations["create:party"].level).toBe("off");
     });
-    it("levels other than Direct refuse until approvals exist", () => {
+    it("Confirm and Approval are allowed with what they need; Off refuses", () => {
       const p = withRule("create:receipt", { level: "approval", directCapPaise: null });
-      expect(decideWrite(on, v(), p)).toMatchObject({ allowed: false, level: "approval" });
+      expect(decideWrite(on, v(), p)).toMatchObject({ allowed: true, level: "approval", approvers: 1 });
+      const c = withRule("create:receipt", { level: "confirm", directCapPaise: null });
+      expect(decideWrite(on, v(), c)).toMatchObject({ allowed: true, level: "confirm", approvers: 0 });
+      const two = { ...p, secondApprovalThresholdPaise: 99 };
+      expect(decideWrite(on, v(), two)).toMatchObject({ approvers: 2 });
+      expect(decideWrite(on, v({ amountPaise: 99 }), two)).toMatchObject({ approvers: 1 });
       const off = withRule("create:receipt", { level: "off", directCapPaise: null });
       expect(decideWrite(on, v(), off)).toMatchObject({ allowed: false, level: "off" });
       expect(decideWrite(on, v({ voucherClass: "payment" }), p).allowed).toBe(true);
     });
     it("personal rules only tighten", () => {
       const p = withRule("create:receipt", { level: "direct", directCapPaise: 50 }, "user_member1");
-      expect(decideWrite(on, v({ userId: "user_member1" }), p).allowed).toBe(false);
-      expect(decideWrite(on, v({ userId: "user_other1" }), p).allowed).toBe(true);
+      expect(decideWrite(on, v({ userId: "user_member1" }), p).level).toBe("approval");
+      expect(decideWrite(on, v({ userId: "user_other1" }), p).level).toBe("direct");
       const loose = { ...withRule("create:receipt", { level: "direct", directCapPaise: 50 }) };
       loose.users = { user_member1: { "create:receipt": { level: "direct", directCapPaise: null } } };
-      expect(decideWrite(on, v({ amountPaise: 100, userId: "user_member1" }), loose).allowed).toBe(false);
+      expect(decideWrite(on, v({ amountPaise: 100, userId: "user_member1" }), loose).level).toBe("approval");
       const { version: _v, updatedAt: _u, updatedBy: _b, ...draft } = { ...loose, superAdmin: "user_admin1" };
       expect(policyChangeProblems({ ...base, superAdmin: "user_admin1" }, draft, "user_admin1")).toEqual([
         expect.stringContaining("looser"),
@@ -366,6 +381,45 @@ describe("write policy", () => {
       expect(
         atLeastAsStrict({ level: "confirm", directCapPaise: null }, { level: "direct", directCapPaise: 5 }),
       ).toBe(true);
+    });
+    it("changes to what is in Tally can't go below Approval; delete is the Super Admin's alone", () => {
+      const del = {
+        kind: "change",
+        operation: "delete:voucher",
+        company: "Demo TEST",
+        voucherType: "Receipt",
+        amountPaise: 5,
+      } as const;
+      expect(decideWrite(on, del, base)).toMatchObject({
+        allowed: true,
+        level: "approval",
+        superAdminOnly: true,
+        approvers: 1,
+      });
+      const lowered = withRule("cancel:voucher", { level: "direct", directCapPaise: null });
+      expect(decideWrite(on, { ...del, operation: "cancel:voucher" }, lowered)).toMatchObject({
+        level: "approval",
+      });
+      const current = { ...base, superAdmin: "user_admin1" };
+      const { version: _v, updatedAt: _u, updatedBy: _b, ...draft } = current;
+      expect(
+        policyChangeProblems(
+          current,
+          {
+            ...draft,
+            operations: { ...draft.operations, "delete:voucher": { level: "direct", directCapPaise: null } },
+          },
+          "user_admin1",
+        ),
+      ).toEqual([expect.stringContaining("below Approval")]);
+      const ledger = {
+        kind: "change",
+        operation: "alter:ledger",
+        company: "Demo TEST",
+        voucherType: null,
+        amountPaise: 0,
+      } as const;
+      expect(decideWrite(on, ledger, base)).toMatchObject({ level: "approval", superAdminOnly: false });
     });
     it("only the Super Admin changes it, and can't hand the role over here", () => {
       const current = { ...base, superAdmin: "user_admin1" };
