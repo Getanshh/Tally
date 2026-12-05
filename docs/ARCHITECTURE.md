@@ -261,4 +261,6 @@ WinSW and an Inno Setup installer; the cloud as a Docker image, checked against 
 `/health` and `/metrics`; the Electron shell `apps/desktop-shell`, which serves the desktop app from
 `app://desktop`, forwards only `/api` to the cloud, runs the page sandboxed without Node and
 updates itself (NSIS) or through the Store (MSIX); CI builds all of it on Windows. See
-docs/DEPLOY.md and VERIFY P1–P6).
+docs/DEPLOY.md and VERIFY P1–P6). **Step 3 done** (security review with fixes, DPDP drafts, store
+checklists, the testing guide for every phase; docs/SECURITY-REVIEW.md, docs/legal/,
+docs/STORE-CHECKLISTS.md, docs/STATUS.md).

@@ -75,3 +75,24 @@ ${o.companies.map((c) => `<option value="${esc(c.companyId)}">${esc(c.companyNam
 export function errorPage(message: string): string {
   return shell("Problem", `<h1>Something went wrong</h1><div class="err" role="alert">${esc(message)}</div>`);
 }
+
+/** Account deletion without the app (Google Play asks for a web page). */
+export function deleteAccountPage(o: { error?: string; done?: string; email?: string } = {}): string {
+  if (o.done)
+    return shell(
+      "Account deleted",
+      `<h1>Your account is deleted</h1><p>${esc(o.done)}</p><p class="fine">Your company's books in Tally are not touched.</p>`,
+    );
+  return shell(
+    "Delete account",
+    `<h1>Delete your TallyBridge account</h1>
+<p>Your name, email and sign-ins are erased and you leave every company. Companies where you are the only person are deleted too. If anyone else is in a company you run, delete that company in the app first. You can also do this in the app: <b>Account</b> (desktop) or <b>This phone</b> (phone).</p>
+${o.error ? `<div class="err" role="alert">${esc(o.error)}</div>` : ""}
+<form method="post" action="/account/delete">
+<label for="email">Email</label><input id="email" name="email" type="email" autocomplete="username" required value="${esc(o.email ?? "")}">
+<label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password" required>
+<label for="confirm">Type DELETE to confirm</label><input id="confirm" name="confirm" autocomplete="off" required>
+<button type="submit">Delete my account</button></form>
+<p class="fine">This can't be undone.</p>`,
+  );
+}

@@ -421,3 +421,32 @@ describe("agent connections", () => {
     }
   });
 });
+
+describe("deleting an account on the web (no app needed)", () => {
+  const form = (fields: Record<string, string>) =>
+    fetch(`${cloud.url}/account/delete`, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams(fields),
+    });
+  it("needs the password and DELETE, then erases the account", async () => {
+    await api("/signup", {
+      body: { companyName: "Web TEST Co", name: "Wen", email: "wen@example.com", password: "wen pass 1234" },
+    });
+    const page = await fetch(`${cloud.url}/account/delete`);
+    expect(page.status).toBe(200);
+    expect(await page.text()).toContain("Delete your TallyBridge account");
+    expect((await form({ email: "wen@example.com", password: "wen pass 1234", confirm: "no" })).status).toBe(
+      400,
+    );
+    const wrong = await form({ email: "wen@example.com", password: "nope nope", confirm: "DELETE" });
+    expect(wrong.status).toBe(400);
+    expect(await wrong.text()).toContain("incorrect");
+    const ok = await form({ email: "wen@example.com", password: "wen pass 1234", confirm: "DELETE" });
+    expect(ok.status).toBe(200);
+    expect(await ok.text()).toContain("Your account is deleted");
+    expect(
+      (await api("/login", { body: { email: "wen@example.com", password: "wen pass 1234" } })).status,
+    ).toBe(401);
+  });
+});

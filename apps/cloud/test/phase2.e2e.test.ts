@@ -426,12 +426,16 @@ describe("entries through the Claude connector", () => {
     expect(body(posted)).toMatchObject({ status: "posted", verified: true, voucherType: "Sales" });
     expect(tally.imports.vouchers).toHaveLength(before + 1);
     // The cloud's audit log has no items, rates or amounts (D26).
-    const audit = JSON.stringify(
-      (await api(`/companies/${A.companyId}/audit`, { token: A.token })).body.events,
-    );
+    const events = (await api(`/companies/${A.companyId}/audit`, { token: A.token })).body.events as {
+      kind: string;
+      detail: Record<string, unknown>;
+    }[];
+    const audit = JSON.stringify(events);
     expect(audit).toContain("prepare_invoice");
-    expect(audit).not.toContain("PEANUT");
-    expect(audit).not.toContain("410");
+    for (const text of ["PEANUT", "Shree Ram", "₹", "410.00", "390.00"]) expect(audit).not.toContain(text);
+    // Tool calls record only the tool, success, duration and an error message.
+    for (const e of events.filter((x) => x.kind === "tool.call"))
+      expect(Object.keys(e.detail).every((k) => ["tool", "ok", "ms", "error"].includes(k))).toBe(true);
   });
 
   it("purchase order, then a purchase invoice against it, through Claude", async () => {

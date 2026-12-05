@@ -14,6 +14,9 @@ import { createMcpHandler } from "./mcp";
 import { createApi } from "./api";
 import { createOperatorApi, OPERATOR_PAGE } from "./operator";
 import { Metrics } from "./metrics";
+import { deleteAccountPage } from "./pages";
+import { RateLimiter } from "./security";
+import { StoreError } from "./store";
 import { ExpoPushSender, NoPushSender, PUSH_TEXT, type PushSender } from "./push";
 
 export interface RunningCloud {
@@ -128,6 +131,40 @@ export async function startCloud(
   });
 
   app.use("/api", createApi(store, hub));
+
+  // Account deletion without the app (Google Play's account-deletion rule). Password-checked and
+  // rate-limited; the password also stops another site from submitting the form for you.
+  const deleteLimiter = new RateLimiter(5, 60_000);
+  app.get("/account/delete", (_req, res) => {
+    res.type("html").send(deleteAccountPage());
+  });
+  app.post("/account/delete", express.urlencoded({ extended: false, limit: "4kb" }), (req, res, next) => {
+    const b = req.body as Record<string, string | undefined>;
+    const email = String(b.email ?? "")
+      .trim()
+      .slice(0, 200);
+    const page = (status: number, o: Parameters<typeof deleteAccountPage>[0]) =>
+      res.status(status).type("html").send(deleteAccountPage(o));
+    if (!deleteLimiter.allow(`del|${req.ip}|${email.toLowerCase()}`))
+      return page(429, { error: "Too many attempts. Wait a minute.", email });
+    if (String(b.confirm ?? "").trim() !== "DELETE")
+      return page(400, { error: "Type DELETE to confirm.", email });
+    store
+      .login(email, String(b.password ?? ""))
+      .then((user) => store.deleteAccount(user.id, String(b.password ?? "")))
+      .then((out) => {
+        for (const cid of out.companies) hub.disconnectCompany(cid);
+        page(200, {
+          done: out.companies.length
+            ? `${out.companies.length} compan${out.companies.length === 1 ? "y" : "ies"} where you were the only person were deleted too.`
+            : "You have left every company.",
+        });
+      })
+      .catch((err: unknown) => {
+        if (err instanceof StoreError) page(err.status === 409 ? 409 : 400, { error: err.message, email });
+        else next(err);
+      });
+  });
   app.use("/operator/api", createOperatorApi(store, cfg.operatorTokenSha256 ?? null));
   app.get("/operator", (_req, res) => {
     if (!cfg.operatorTokenSha256) {

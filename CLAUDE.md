@@ -8,7 +8,8 @@ and Approval Centre; a **thin cloud** handles registration, sign-in, the Claude 
 delivery, and stores no Tally data (D26). Baijay International Pvt Ltd (brand: Charliee) is the first
 customer. Read [`docs/PRODUCT.md`](docs/PRODUCT.md) (what), [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
 (how) and [`docs/DESIGN.md`](docs/DESIGN.md) (look and feel: Apple-style, minimalist, light, D29) first; where they differ from the original brief [`docs/SPEC.md`](docs/SPEC.md), they win. Business decisions (price levels, godowns, batches, PO
-linking, etc.): [`docs/DECISIONS.md`](docs/DECISIONS.md). Items still unconfirmed against real Tally: [`docs/VERIFY.md`](docs/VERIFY.md).
+linking, etc.): [`docs/DECISIONS.md`](docs/DECISIONS.md). Items still unconfirmed against real Tally: [`docs/VERIFY.md`](docs/VERIFY.md). Where things stand:
+[`docs/STATUS.md`](docs/STATUS.md); security: [`docs/SECURITY-REVIEW.md`](docs/SECURITY-REVIEW.md).
 
 ## Non-negotiable safety rules
 
