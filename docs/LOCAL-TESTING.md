@@ -69,7 +69,42 @@ in `agent-data\mock`).
 If the agent was enrolled earlier for the pretend Tally, it keeps that enrolment in a separate
 folder (`agent-data\mock`); the real one lives in `agent-data`.
 
-## C. Try Claude (optional, needs a public address)
+## C. Try Claude Desktop on the same computer (no public address)
+
+Claude Desktop (and Cowork) can start TallyBridge on the same computer through a small helper,
+`mcp-remote`. Tested on 2026-12-05 with the Microsoft Store version of Claude.
+
+1. Keep `pnpm dev` and the agent running (sections A or B).
+2. Fully quit Claude (right-click its icon near the clock → **Quit**; check Task Manager).
+3. Add TallyBridge to Claude's config file. For the **Microsoft Store** version the file Claude
+   reads is
+   `%LOCALAPPDATA%\Packages\Claude_pzs8sxrjxfjjc\LocalCache\Roaming\Claude\claude_desktop_config.json`
+   (for the version downloaded from claude.ai it is `%APPDATA%\Claude\claude_desktop_config.json`).
+   Add this inside the outer `{ }`, keeping what is already there:
+   ```json
+   "mcpServers": {
+     "tallybridge": {
+       "command": "cmd",
+       "args": ["/c", "npx", "-y", "mcp-remote", "http://localhost:8787/mcp"]
+     }
+   }
+   ```
+4. **Sign in once outside Claude.** Claude gives a server only 2 minutes to start, and it starts
+   TallyBridge twice (chats and Cowork), each opening its own sign-in tab. So sign in first in
+   PowerShell, with Claude still closed:
+   ```powershell
+   npx -y mcp-remote http://localhost:8787/mcp
+   ```
+   Sign in with your TallyBridge email in the browser tab, wait for
+   `Proxy established successfully`, then press Ctrl+C. The sign-in is saved in
+   `%USERPROFILE%\.mcp-auth`; don't delete that folder.
+5. Start Claude. **Settings → Desktop app → Extensions** shows `tallybridge` running. Ask in a
+   chat or in Cowork: _"Using TallyBridge, check Tally status."_
+
+If it says "Not responding", Claude's log for it is `mcp-server-tallybridge.log` in the `logs`
+folder next to the config file. "Waiting for authorization" there means step 4 is needed again.
+
+## D. Try Claude on the web or phone (needs a public address)
 
 Claude on the web, desktop and phone can only reach a **public HTTPS** address, not `localhost`.
 Until we deploy (later in Phase 1), you can try it with a temporary tunnel:
