@@ -1,0 +1,24 @@
+{
+  "expo": {
+    "name": "TallyBridge",
+    "slug": "tallybridge",
+    "scheme": "tallybridge",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "bundleIdentifier": "com.charliee.tallybridge",
+      "supportsTablet": true,
+      "infoPlist": { "ITSAppUsesNonExemptEncryption": false }
+    },
+    "android": {
+      "package": "com.charliee.tallybridge",
+      "permissions": ["POST_NOTIFICATIONS"]
+    },
+    "plugins": ["expo-secure-store", "expo-notifications"],
+    "extra": {
+      "cloudUrl": "http://localhost:8787",
+      "eas": { "projectId": "SET-WITH-EAS-INIT" }
+    }
+  }
+}

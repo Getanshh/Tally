@@ -1,0 +1,1 @@
+{ "name": "groups", "match": { "tallyRequest": "Export", "type": "Collection", "id": "TBGroups" }, "synthetic": true, "notes": "Invented groups; predefined groups carry RESERVEDNAME and the root parent is \"&#4; Primary\" (VERIFY W3)." }

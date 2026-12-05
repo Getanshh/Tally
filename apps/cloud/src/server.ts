@@ -1,0 +1,131 @@
+import { createServer, type Server } from "node:http";
+import express, { type NextFunction, type Request, type Response } from "express";
+import {
+  mcpAuthRouter,
+  getOAuthProtectedResourceMetadataUrl,
+} from "@modelcontextprotocol/sdk/server/auth/router.js";
+import { requireBearerAuth } from "@modelcontextprotocol/sdk/server/auth/middleware/bearerAuth.js";
+import type { CloudConfig } from "./config";
+import { openDb, type Db } from "./db";
+import { Store } from "./store";
+import { AgentHub } from "./hub";
+import { TallyBridgeOAuth } from "./oauth";
+import { createMcpHandler } from "./mcp";
+import { createApi } from "./api";
+import { ExpoPushSender, NoPushSender, PUSH_TEXT, type PushSender } from "./push";
+
+export interface RunningCloud {
+  url: string;
+  port: number;
+  db: Db;
+  store: Store;
+  hub: AgentHub;
+  server: Server;
+  /** Push notifications sent or failed (counts only), for monitoring. */
+  pushStats: { sent: number; failed: number };
+  close(): Promise<void>;
+}
+
+export async function startCloud(
+  cfg: CloudConfig,
+  opts: { quiet?: boolean; pushSender?: PushSender } = {},
+): Promise<RunningCloud> {
+  const db = await openDb(cfg);
+  const store = new Store(db, { trialDays: cfg.trialDays });
+  const log = opts.quiet ? () => undefined : (m: string) => console.log(`[hub] ${m}`);
+  const push: PushSender =
+    opts.pushSender ??
+    (cfg.push?.enabled ? new ExpoPushSender(cfg.push.expoAccessToken) : new NoPushSender());
+  const pushStats = { sent: 0, failed: 0 };
+  const notify = async (companyId: string, event: keyof typeof PUSH_TEXT, userIds: string[]) => {
+    const tokens = await store.pushTokensFor(companyId, userIds);
+    if (!tokens.length) return;
+    const { invalid } = await push.send(
+      tokens.map((to) => ({
+        to,
+        title: "TallyBridge",
+        body: PUSH_TEXT[event],
+        data: { companyId, screen: event === "approvalPending" ? "approvals" : "mine" },
+      })),
+    );
+    pushStats.sent += tokens.length - invalid.length;
+    await store.forgetPushTokens(companyId, invalid);
+  };
+  const hub = new AgentHub(store, log, (companyId, event, userIds) => {
+    notify(companyId, event, userIds).catch((err: unknown) => {
+      pushStats.failed++;
+      log(`push failed: ${err instanceof Error ? err.message : String(err)}`);
+    });
+  });
+  const oauth = new TallyBridgeOAuth(db, store);
+
+  const app = express();
+  app.disable("x-powered-by");
+  app.set("trust proxy", 1);
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Referrer-Policy", "no-referrer");
+    const origin = req.headers.origin;
+    if (origin && cfg.allowedOrigins.includes(origin)) {
+      res.setHeader("Access-Control-Allow-Origin", origin);
+      res.setHeader("Vary", "Origin");
+      res.setHeader("Access-Control-Allow-Headers", "authorization, content-type, mcp-protocol-version");
+      res.setHeader("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS");
+    }
+    if (req.method === "OPTIONS") {
+      res.status(204).end();
+      return;
+    }
+    next();
+  });
+
+  app.get("/health", (_req, res) => {
+    res.json({ ok: true, service: "tallybridge-cloud", version: "0.1.0" });
+  });
+
+  const mcpUrl = new URL(`${cfg.publicUrl}/mcp`);
+  app.use(
+    mcpAuthRouter({
+      provider: oauth,
+      issuerUrl: new URL(cfg.publicUrl),
+      resourceServerUrl: mcpUrl,
+      scopesSupported: ["tally"],
+      resourceName: "TallyBridge",
+    }),
+  );
+  app.use(oauth.loginRouter());
+
+  const mcp = createMcpHandler(hub, store);
+  const bearer = requireBearerAuth({
+    verifier: oauth,
+    resourceMetadataUrl: getOAuthProtectedResourceMetadataUrl(mcpUrl),
+  });
+  app.post("/mcp", bearer, express.json({ limit: "1mb" }), (req, res, next) => {
+    mcp(req, res).catch(next);
+  });
+  app.all("/mcp", (_req, res) => {
+    res.status(405).set("Allow", "POST").json({ error: "Use POST (stateless Streamable HTTP)." });
+  });
+
+  app.use("/api", createApi(store, hub));
+
+  const server = createServer(app);
+  hub.attach(server);
+  await new Promise<void>((resolve) => server.listen(cfg.port, resolve));
+  const port = (server.address() as { port: number }).port;
+  return {
+    url: `http://localhost:${port}`,
+    port,
+    db,
+    store,
+    hub,
+    server,
+    pushStats,
+    async close() {
+      hub.close();
+      server.closeAllConnections();
+      await new Promise<void>((r) => server.close(() => r()));
+      await db.close();
+    },
+  };
+}

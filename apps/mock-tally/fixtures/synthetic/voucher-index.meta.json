@@ -1,0 +1,1 @@
+{ "name": "voucher-index", "match": { "tallyRequest": "Export", "type": "Collection", "id": "TBVoucherIndex" }, "synthetic": true, "notes": "Invented light voucher list. The mock ignores dates; the agent filters to the requested range." }

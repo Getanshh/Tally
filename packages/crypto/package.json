@@ -1,0 +1,13 @@
+{
+  "name": "@tally-bridge/crypto",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "End-to-end encryption between the TallyBridge apps and the agent (WebCrypto: works in Node and browsers)",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  }
+}
