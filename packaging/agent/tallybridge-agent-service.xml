@@ -1,0 +1,32 @@
+<!--
+  WinSW v2 service definition for the TallyBridge agent. The installer copies WinSW-x64.exe next to
+  this file as tallybridge-agent-service.exe (WinSW reads the .xml with the same name).
+  VERIFY-ON-TALLY (VERIFY.md P2): service account, restart and stop behaviour on the customer's Windows.
+-->
+<service>
+  <id>TallyBridgeAgent</id>
+  <name>TallyBridge Agent</name>
+  <description>Connects TallyPrime on this computer to TallyBridge (outbound only; no port is opened). Checks and posts entries in Tally.</description>
+  <executable>%BASE%\tallybridge-agent.exe</executable>
+  <workingdirectory>%ProgramData%\TallyBridge\agent</workingdirectory>
+  <env name="TALLYBRIDGE_DATA_DIR" value="%ProgramData%\TallyBridge\agent" />
+  <startmode>Automatic</startmode>
+  <delayedAutoStart>true</delayedAutoStart>
+  <!-- Least privilege: the built-in Local Service account (no password, no admin rights). -->
+  <serviceaccount>
+    <domain>NT AUTHORITY</domain>
+    <user>LocalService</user>
+    <allowservicelogon>true</allowservicelogon>
+  </serviceaccount>
+  <onfailure action="restart" delay="10 sec" />
+  <onfailure action="restart" delay="30 sec" />
+  <onfailure action="restart" delay="2 min" />
+  <resetfailure>1 hour</resetfailure>
+  <!-- Ctrl+C first, so the agent closes its databases cleanly. -->
+  <stoptimeout>15 sec</stoptimeout>
+  <logpath>%ProgramData%\TallyBridge\agent\logs</logpath>
+  <log mode="roll-by-size">
+    <sizeThreshold>10240</sizeThreshold>
+    <keepFiles>8</keepFiles>
+  </log>
+</service>

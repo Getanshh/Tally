@@ -1,0 +1,17 @@
+{
+  "name": "@tally-bridge/protocol",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Messages between the Tally agent and the cloud server, and the agent's operation allow-list",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@tally-bridge/tally-client": "workspace:*",
+    "zod": "^4.1.0"
+  }
+}

@@ -1,0 +1,34 @@
+{
+  "name": "@tally-bridge/cloud",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "TallyBridge cloud (thin): companies, licences, accounts, agents relay, Claude MCP connector",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "start": "tsx src/main.ts",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "^0.3.0",
+    "@modelcontextprotocol/sdk": "^1.32.0",
+    "@tally-bridge/protocol": "workspace:*",
+    "express": "^5.1.0",
+    "hash-wasm": "^4.12.0",
+    "pg": "^8.13.0",
+    "ws": "^8.18.0",
+    "zod": "^4.1.0"
+  },
+  "devDependencies": {
+    "@tally-bridge/agent": "workspace:*",
+    "@tally-bridge/app-client": "workspace:*",
+    "@tally-bridge/crypto": "workspace:*",
+    "@tally-bridge/mock-tally": "workspace:*",
+    "@tally-bridge/tally-client": "workspace:*",
+    "@types/express": "^5.0.0",
+    "@types/pg": "^8.11.0",
+    "@types/ws": "^8.5.12"
+  }
+}

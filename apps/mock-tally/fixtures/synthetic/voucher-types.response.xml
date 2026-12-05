@@ -1,0 +1,83 @@
+<ENVELOPE>
+ <HEADER><VERSION>1</VERSION><STATUS>1</STATUS></HEADER>
+ <BODY><DESC></DESC><DATA><COLLECTION>
+    <VOUCHERTYPE NAME="Receipt" RESERVEDNAME="Receipt">
+     <GUID TYPE="String">syn-vt-0001</GUID>
+     <PARENT TYPE="String">Receipt</PARENT>
+     <NUMBERINGMETHOD TYPE="String">Automatic</NUMBERINGMETHOD>
+     <ISACTIVE TYPE="Logical">Yes</ISACTIVE>
+    </VOUCHERTYPE>
+    <VOUCHERTYPE NAME="Payment" RESERVEDNAME="Payment">
+     <GUID TYPE="String">syn-vt-0002</GUID>
+     <PARENT TYPE="String">Payment</PARENT>
+     <NUMBERINGMETHOD TYPE="String">Automatic</NUMBERINGMETHOD>
+     <ISACTIVE TYPE="Logical">Yes</ISACTIVE>
+    </VOUCHERTYPE>
+    <VOUCHERTYPE NAME="Contra" RESERVEDNAME="Contra">
+     <GUID TYPE="String">syn-vt-0003</GUID>
+     <PARENT TYPE="String">Contra</PARENT>
+     <NUMBERINGMETHOD TYPE="String">Automatic</NUMBERINGMETHOD>
+     <ISACTIVE TYPE="Logical">Yes</ISACTIVE>
+    </VOUCHERTYPE>
+    <VOUCHERTYPE NAME="Journal" RESERVEDNAME="Journal">
+     <GUID TYPE="String">syn-vt-0004</GUID>
+     <PARENT TYPE="String">Journal</PARENT>
+     <NUMBERINGMETHOD TYPE="String">Automatic</NUMBERINGMETHOD>
+     <ISACTIVE TYPE="Logical">Yes</ISACTIVE>
+    </VOUCHERTYPE>
+    <VOUCHERTYPE NAME="Sales" RESERVEDNAME="Sales">
+     <GUID TYPE="String">syn-vt-0005</GUID>
+     <PARENT TYPE="String">Sales</PARENT>
+     <NUMBERINGMETHOD TYPE="String">Automatic</NUMBERINGMETHOD>
+     <ISACTIVE TYPE="Logical">Yes</ISACTIVE>
+    </VOUCHERTYPE>
+    <VOUCHERTYPE NAME="GST Sales - Local" RESERVEDNAME="">
+     <GUID TYPE="String">syn-vt-0010</GUID>
+     <PARENT TYPE="String">Sales</PARENT>
+     <NUMBERINGMETHOD TYPE="String">Automatic</NUMBERINGMETHOD>
+     <ISACTIVE TYPE="Logical">Yes</ISACTIVE>
+    </VOUCHERTYPE>
+    <VOUCHERTYPE NAME="Credit Note" RESERVEDNAME="Credit Note">
+     <GUID TYPE="String">syn-vt-0011</GUID>
+     <PARENT TYPE="String">Credit Note</PARENT>
+     <NUMBERINGMETHOD TYPE="String">Automatic</NUMBERINGMETHOD>
+     <ISACTIVE TYPE="Logical">Yes</ISACTIVE>
+    </VOUCHERTYPE>
+    <VOUCHERTYPE NAME="Sales Order" RESERVEDNAME="Sales Order">
+     <GUID TYPE="String">syn-vt-0012</GUID>
+     <PARENT TYPE="String">Sales Order</PARENT>
+     <NUMBERINGMETHOD TYPE="String">Automatic</NUMBERINGMETHOD>
+     <ISACTIVE TYPE="Logical">Yes</ISACTIVE>
+    </VOUCHERTYPE>
+    <VOUCHERTYPE NAME="Purchase" RESERVEDNAME="Purchase">
+     <GUID TYPE="String">syn-vt-0013</GUID>
+     <PARENT TYPE="String">Purchase</PARENT>
+     <NUMBERINGMETHOD TYPE="String">Automatic</NUMBERINGMETHOD>
+     <ISACTIVE TYPE="Logical">Yes</ISACTIVE>
+    </VOUCHERTYPE>
+    <VOUCHERTYPE NAME="Purchase Order" RESERVEDNAME="Purchase Order">
+     <GUID TYPE="String">syn-vt-0014</GUID>
+     <PARENT TYPE="String">Purchase Order</PARENT>
+     <NUMBERINGMETHOD TYPE="String">Automatic</NUMBERINGMETHOD>
+     <ISACTIVE TYPE="Logical">Yes</ISACTIVE>
+    </VOUCHERTYPE>
+    <VOUCHERTYPE NAME="Debit Note" RESERVEDNAME="Debit Note">
+     <GUID TYPE="String">syn-vt-0015</GUID>
+     <PARENT TYPE="String">Debit Note</PARENT>
+     <NUMBERINGMETHOD TYPE="String">Automatic</NUMBERINGMETHOD>
+     <ISACTIVE TYPE="Logical">Yes</ISACTIVE>
+    </VOUCHERTYPE>
+    <VOUCHERTYPE NAME="Receipt - HDFC" RESERVEDNAME="">
+     <GUID TYPE="String">syn-vt-0006</GUID>
+     <PARENT TYPE="String">Receipt</PARENT>
+     <NUMBERINGMETHOD TYPE="String">Automatic</NUMBERINGMETHOD>
+     <ISACTIVE TYPE="Logical">Yes</ISACTIVE>
+    </VOUCHERTYPE>
+    <VOUCHERTYPE NAME="Old Journal" RESERVEDNAME="">
+     <GUID TYPE="String">syn-vt-0007</GUID>
+     <PARENT TYPE="String">Journal</PARENT>
+     <NUMBERINGMETHOD TYPE="String">Automatic</NUMBERINGMETHOD>
+     <ISACTIVE TYPE="Logical">No</ISACTIVE>
+    </VOUCHERTYPE>
+ </COLLECTION></DATA></BODY>
+</ENVELOPE>

@@ -1,0 +1,46 @@
+# electron-builder: the Windows installers for the desktop app.
+#   nsis: signed direct download, updates itself (electron-updater, `publish` below)
+#   appx: the Microsoft Store package (MSIX); the Store signs it and delivers updates
+# Store identity values come from Partner Center (environment variables in CI).
+# VERIFY-ON-STORE (VERIFY.md P5–P6): Store submission and the update feed on a real Windows PC.
+appId: com.tallybridge.desktop
+productName: TallyBridge
+copyright: TallyBridge
+directories:
+  output: ../../dist/desktop
+  buildResources: build
+files:
+  - dist/main.cjs
+  - package.json
+extraResources:
+  - from: ../desktop/dist
+    to: desktop
+asar: true
+win:
+  target:
+    - nsis
+    - appx
+  icon: build/icon.png
+  publisherName: ${env.WINDOWS_PUBLISHER_NAME}
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  artifactName: TallyBridge-Setup-${version}.${ext}
+appx:
+  identityName: ${env.MSSTORE_IDENTITY_NAME}
+  publisher: ${env.MSSTORE_PUBLISHER}
+  publisherDisplayName: ${env.MSSTORE_PUBLISHER_DISPLAY_NAME}
+  applicationId: TallyBridge
+  displayName: TallyBridge
+  backgroundColor: "#1D1D1F"
+  languages: [en-IN, en-US]
+  artifactName: TallyBridge-${version}.${ext}
+publish:
+  provider: generic
+  url: ${env.TALLYBRIDGE_UPDATE_URL}
+  channel: latest
+linux:
+  target: [AppImage]
+  category: Office

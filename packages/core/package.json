@@ -1,0 +1,18 @@
+{
+  "name": "@tally-bridge/core",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Pure business rules run by the agent: money, master matching, voucher and party validation, write policy",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@tally-bridge/protocol": "workspace:*",
+    "@tally-bridge/tally-client": "workspace:*",
+    "zod": "^4.1.0"
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "name": "@tally-bridge/desktop-shell",
+  "version": "0.1.0",
+  "private": true,
+  "description": "TallyBridge desktop app for Windows: an Electron shell around apps/desktop, with installer and auto-update",
+  "main": "dist/main.cjs",
+  "scripts": {
+    "build": "node build.mjs",
+    "dist": "node build.mjs && electron-builder --config electron-builder.yml",
+    "start": "node build.mjs && electron .",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "electron-updater": "6.8.11"
+  },
+  "devDependencies": {
+    "electron": "33.4.11",
+    "electron-builder": "25.1.8"
+  }
+}

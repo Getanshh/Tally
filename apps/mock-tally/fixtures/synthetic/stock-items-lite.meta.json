@@ -1,0 +1,1 @@
+{ "name": "stock-items-lite", "match": { "tallyRequest": "Export", "type": "Collection", "id": "TBStockItemsLite" }, "synthetic": true, "notes": "Invented items in the shape observed on real TallyPrime 6: HSN under HSNDETAILS.LIST, GST rates under GSTDETAILS.LIST/STATEWISEDETAILS.LIST/RATEDETAILS.LIST, &#4; before reserved names." }

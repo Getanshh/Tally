@@ -1,0 +1,1 @@
+{ "name": "day-book", "match": { "tallyRequest": "Export", "type": "Data", "id": "Day Book" }, "synthetic": true, "notes": "Invented Day Book in the import format observed on real TallyPrime 6: TALLYMESSAGE/VOUCHER with LEDGERENTRIES.LIST and ALLINVENTORYENTRIES.LIST; party line ISDEEMEDPOSITIVE=Yes negative." }
