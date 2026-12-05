@@ -105,7 +105,9 @@ pnpm capture-fixtures --company "<TEST company>"   # run on the Tally server onl
 - `scripts/capture-fixtures.ts` — records real responses from the TEST company
 - `packages/protocol` — Zod schemas for agent ⇄ cloud messages and the agent's operation allow-list
 - `apps/cloud` — thin cloud: companies, licences, accounts, agents relay, Claude MCP connector + OAuth
-- `apps/agent` — runs on the Tally computer: read queries, history (hash-chained SQLite), refuses writes
+- `packages/core` — rules with no I/O: money in paise, exact-name matching, GSTIN, entry checks, write policy
+- `packages/poster` — builds import XML, sends it with no retries, compares the read-back (agent only)
+- `apps/agent` — runs on the Tally computer: read queries, prepare/post of entries, history (hash-chained SQLite)
 - `apps/desktop` — desktop app (React; browser in dev): dashboard, connect, check Tally, activity, users
-- Planned: `apps/mobile` (Expo), `packages/core`, `packages/poster`, `packages/crypto`, Electron shell,
+- Planned: `apps/mobile` (Expo), `packages/crypto`, Electron shell,
   central Super Admin portal. See `docs/ARCHITECTURE.md`.

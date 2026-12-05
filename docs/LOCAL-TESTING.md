@@ -124,6 +124,47 @@ Until we deploy (later in Phase 1), you can try it with a temporary tunnel:
 The tunnel address changes every time and is public while it runs: only use it with test data, and
 stop it (Ctrl+C) when you're done.
 
+## E. Try entries (Phase 2, TEST company only)
+
+TallyBridge can now make **receipts, payments, contras, journals and new party ledgers**. Writing
+is off until you switch it on **on the agent**: the cloud and Claude can't switch it on.
+
+1. Get the latest version, in `C:\tally-bridge`:
+   ```powershell
+   git pull
+   pnpm install
+   ```
+2. Start `pnpm dev` as usual. Stop the agent window (Ctrl+C) and start it again with writing on
+   for the TEST company only:
+   ```powershell
+   cd C:\tally-bridge
+   $env:TALLY_COMPANY = "BAIJAY INTERNATIONAL PRIVATE LIMITED TEST"
+   $env:TALLY_EDUCATIONAL = "true"
+   $env:TALLY_WRITE_ENABLED = "true"
+   $env:WRITE_ALLOWED_COMPANIES = "BAIJAY INTERNATIONAL PRIVATE LIMITED TEST"
+   $env:ALLOWED_VOUCHER_TYPES = "Receipt,Payment,Contra,Journal"
+   pnpm agent
+   ```
+   The agent prints _"Writing to Tally is ON for: … TEST"_. Use the **exact** voucher type names
+   from your company: ask Claude _"Using TallyBridge, list the voucher types"_ and copy them.
+   Leave out the `TALLY_EDUCATIONAL` line on licensed Tally.
+3. Fully quit Claude Desktop and start it again so it picks up the new tools.
+4. Ask, for example: _"Using TallyBridge, make a receipt of 10,000 from (one of your TEST parties) into
+   HDFC Bank dated 1 December 2026."_ Claude should show a **preview** (nothing is in Tally yet).
+   Check it, then reply _"yes, post it"_. Claude then posts it, and TallyBridge reads it back from
+   Tally and compares every line.
+5. Open the entry in TallyPrime (Day Book) and check it. Then tick the matching rows in
+   `docs/VERIFY.md` (W1–W10), or tell us what differs.
+
+Things to know:
+
+- In **Educational** mode Tally only takes entries dated the **1st, 2nd or 31st** of a month.
+- Ledger and voucher type names must match Tally exactly; if not, Claude shows the nearest names
+  and asks.
+- Asking Claude to post the same preview twice never makes two entries.
+- A **Viewer** can read but can't ask for entries.
+- If Claude ever offers to type into TallyPrime itself, say no: entries go only through TallyBridge.
+
 ## Starting over
 
 Stop everything (Ctrl+C in both windows), then delete the `data` and `agent-data` folders inside
@@ -131,7 +172,8 @@ Stop everything (Ctrl+C in both windows), then delete the `data` and `agent-data
 
 ## What isn't in this step yet
 
-The Windows app wrapper and installer for the desktop app and the agent (they run from the project
-folder for now), device pairing and end-to-end encryption between the apps and the agent,
-authenticator sign-in for Admins, the central Super Admin portal for our company, and deployment.
-These are the next steps of Phase 1.
+Sales and purchase invoices with items, orders, credit and debit notes; authenticator codes and
+the permissions screens (for now the agent's settings above decide what Claude may do); approvals;
+modify, cancel and delete. Also still to come: the Windows app wrapper and installer, device pairing
+and end-to-end encryption between the apps and the agent, the central Super Admin portal for our
+company, and deployment.

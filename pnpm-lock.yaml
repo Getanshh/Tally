@@ -38,6 +38,12 @@ importers:
 
   apps/agent:
     dependencies:
+      '@tally-bridge/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@tally-bridge/poster':
+        specifier: workspace:*
+        version: link:../../packages/poster
       '@tally-bridge/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol
@@ -51,6 +57,9 @@ importers:
         specifier: ^4.1.0
         version: 4.6.7
     devDependencies:
+      '@tally-bridge/mock-tally':
+        specifier: workspace:*
+        version: link:../mock-tally
       '@types/ws':
         specifier: ^8.5.12
         version: 8.18.2
@@ -131,6 +140,30 @@ importers:
       zod:
         specifier: ^4.1.0
         version: 4.6.7
+
+  packages/core:
+    dependencies:
+      '@tally-bridge/protocol':
+        specifier: workspace:*
+        version: link:../protocol
+      '@tally-bridge/tally-client':
+        specifier: workspace:*
+        version: link:../tally-client
+      zod:
+        specifier: ^4.1.0
+        version: 4.6.7
+
+  packages/poster:
+    dependencies:
+      '@tally-bridge/core':
+        specifier: workspace:*
+        version: link:../core
+      '@tally-bridge/protocol':
+        specifier: workspace:*
+        version: link:../protocol
+      '@tally-bridge/tally-client':
+        specifier: workspace:*
+        version: link:../tally-client
 
   packages/protocol:
     dependencies:

@@ -83,6 +83,7 @@ does: [`PRODUCT.md`](PRODUCT.md). Look and feel: [`DESIGN.md`](DESIGN.md). Safet
 | `health`         | cloud, apps                           | Tally reachable, companies, agent version                                                                |
 | `export`         | MCP (via cloud), apps                 | named collection or report, typed params                                                                 |
 | `prepare`        | MCP                                   | validates a write and returns the **preview** (exact voucher, numbers, required level) with a preview ID |
+| `post`           | MCP (Direct)                          | posts a preview the same user confirmed (same preview hash): re-check, post, read back, compare          |
 | `execute`        | MCP (Direct) or apps (after approval) | create / alter / cancel / **delete** a voucher or master, with its authorisation                         |
 | `decide`         | apps (Approval Centre)                | approve or reject a pending request, with the approver's code                                            |
 | `applyPolicy`    | desktop app                           | new permission policy, confirmed with the Super Admin's code                                             |
@@ -152,3 +153,8 @@ duplicate checks, and every entry is attributable and reversible by an approved 
 | 5     | **Ready to sell:** store releases, signed installers and auto-update, licence management, monitoring, security review, DPDP documents                                                                                                                      |
 
 Each phase stops for the owner's review, with a PR and a `VERIFY-ON-TALLY` checklist.
+
+Phase 2 progress: **step 1 done** (receipts, payments, contras, journals and new parties at level
+Direct with a preview; policy from the agent's own settings). Next: sales invoices with items and
+GST, credit/debit notes and orders; then authenticator codes, the policy screens and `applyPolicy`;
+then purchase invoices linked to POs.

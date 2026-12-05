@@ -5,9 +5,7 @@
 > Tally computer through its allow-listed `export`/`health` operations; proposal tools never reach
 > Tally. See [`ARCHITECTURE.md`](ARCHITECTURE.md).
 >
-> Phase 0: **no MCP server exists yet.** This page lists the planned tools so the shape is
-> agreed before Phase 1. Each tool will get its input schema, an example response and its
-> failure messages here as it is implemented.
+> The tool descriptions Claude sees are in `apps/cloud/src/mcp.ts`; this page is the overview.
 
 All tools return compact JSON with totals (never raw XML), paginate large results, and say
 plainly when Tally is unreachable.
@@ -30,7 +28,25 @@ plainly when Tally is unreachable.
 | `get_voucher`                                  | One voucher by number / GUID / reference                                           | planned                                                |
 | `get_day_book`                                 | Vouchers in a date range, optionally by type                                       | planned                                                |
 
-## Proposal tools (Phases 2–3) — never touch Tally
+## Entry tools (Phase 2) — the agent checks, posts and reads back
+
+Every entry is two calls. Nothing reaches Tally until the user has seen the preview and said yes.
+
+| Tool                                   | Purpose                                                                                                                          | Status       |
+| -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------ |
+| `list_voucher_types`                   | Exact voucher type names and the predefined type each is based on                                                                | done         |
+| `prepare_voucher`                      | Receipt, payment, contra or journal → `invalid` (with exact-name candidates), `blocked` (agent policy) or `ready` with a preview | done         |
+| `prepare_party`                        | New customer/supplier ledger → refused if the same or a similar name, or the same GSTIN, exists                                  | done         |
+| `post_entry`                           | Post a confirmed preview (`preview_id` + `preview_hash`): re-check, post with no retry, read back, compare every line            | done         |
+| `entry_status`                         | previewed / posted / failed / failed_verify / unknown                                                                            | done         |
+| sales/purchase invoices, orders, notes | With items, price levels and GST                                                                                                 | Phase 2 next |
+
+Results: `post_entry` returns `posted` with the voucher number when Tally's read-back matches;
+`FAILED_VERIFY` (a person must check it in Tally, never auto-fixed) when it doesn't; and
+`OUTCOME_UNKNOWN` when Tally didn't answer. Calling `post_entry` again then checks Tally for our
+`TB-…` reference first, so it never posts twice.
+
+## Approval tools (Phase 3)
 
 | Tool                       | Purpose                                               | Status            |
 | -------------------------- | ----------------------------------------------------- | ----------------- |
