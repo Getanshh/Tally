@@ -73,6 +73,10 @@ export interface AgentLive {
   version: string;
   tallyReachable: boolean;
   companies: string[];
+  /** The agent's end-to-end encryption key (checked again by the agent when pairing). */
+  publicKey: string;
+  policyVersion: number;
+  pairingOpen: boolean;
   connectedAt: string;
   lastSeenAt: string;
 }
@@ -144,7 +148,21 @@ const opNames: Record<string, string> = {
   "read:listVouchers": "Listed vouchers",
   "read:getVoucher": "Opened a voucher",
   health: "Health check",
-  execute: "Write request (refused: read-only)",
-  prepare: "Prepare entry (refused: read-only)",
+  execute: "Write request (refused: not available yet)",
+  prepare: "Prepared an entry",
+  post: "Posted an entry",
+  pair: "Paired a device",
+  "local:pairingCode": "Pairing code made on the Tally computer",
+  "local:resetAuthenticator": "Authenticator reset on the Tally computer",
+  "secure:whoami": "App connected",
+  "secure:authenticator.begin": "Started authenticator setup",
+  "secure:authenticator.confirm": "Set up authenticator",
+  "secure:authenticator.recover": "Cleared authenticator with a backup code",
+  "secure:authenticator.reset": "Reset someone's authenticator",
+  "secure:policy.get": "Viewed permissions",
+  "secure:policy.apply": "Changed permissions",
+  "secure:devices.list": "Listed devices",
+  "secure:devices.invite": "Made a pairing code for someone",
+  "secure:devices.revoke": "Removed a device",
 };
 export const opName = (op: string): string => opNames[op] ?? op;

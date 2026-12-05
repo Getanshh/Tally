@@ -17,19 +17,21 @@ import { Connect } from "./screens/Connect";
 import { Activity } from "./screens/Activity";
 import { Users } from "./screens/Users";
 import { CheckTally } from "./screens/CheckTally";
+import { Devices } from "./screens/Devices";
+import { Permissions } from "./screens/Permissions";
 
-type Page = "dashboard" | "connect" | "check" | "activity" | "users";
+type Page = "dashboard" | "connect" | "check" | "activity" | "users" | "permissions" | "devices";
 const pages: { id: Page; label: string; icon: () => JSX.Element; adminOnly?: boolean }[] = [
   { id: "dashboard", label: "Dashboard", icon: Icon.dashboard },
   { id: "connect", label: "Connect", icon: Icon.connect },
   { id: "check", label: "Check Tally", icon: Icon.search },
   { id: "activity", label: "Activity", icon: Icon.activity },
   { id: "users", label: "Users", icon: Icon.users, adminOnly: true },
+  { id: "permissions", label: "Permissions", icon: Icon.lock },
+  { id: "devices", label: "Devices", icon: Icon.devices },
 ];
 const later: { label: string; icon: () => JSX.Element; when: string }[] = [
   { label: "Approvals", icon: Icon.approvals, when: "Phase 3" },
-  { label: "Permissions", icon: Icon.lock, when: "Phase 2" },
-  { label: "Devices", icon: Icon.devices, when: "Soon" },
 ];
 
 const pageFromHash = (): Page => {
@@ -192,6 +194,10 @@ function CompanyPage({
       return <Activity companyId={cid} role={o.role} agentOnline={o.agent.online} />;
     case "users":
       return <Users companyId={cid} role={o.role} meId={userId} />;
+    case "permissions":
+      return <Permissions companyId={cid} userId={userId} overview={o} />;
+    case "devices":
+      return <Devices companyId={cid} userId={userId} overview={o} />;
     default:
       return <Dashboard companyId={cid} overview={o} go={go} />;
   }
