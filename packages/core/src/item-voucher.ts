@@ -102,7 +102,7 @@ export const BASE_FOR_ITEM_CLASS: Readonly<Record<InventoryVoucherClass, string>
   debitNote: "Debit Note",
 };
 
-/** Sign of the item (and tax) lines in Tally: +1 = Credit (a sale), −1 = Debit (a purchase). */
+/** Sign of the item (and tax) lines in Tally: +1 = Credit (a sale), −1 = Debit (a purchase). VERIFY-ON-TALLY (W21). */
 export const ITEM_SIGN: Readonly<Record<InventoryVoucherClass, 1 | -1>> = {
   sales: 1,
   salesOrder: 1,

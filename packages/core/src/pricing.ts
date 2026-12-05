@@ -113,7 +113,10 @@ export function rateFor(
   };
 }
 
-/** Purchase order rate: the item's standard cost on the date. Never Claude's rate (rule 2). */
+/**
+ * Purchase order rate: the item's standard cost on the date. Never Claude's rate (rule 2).
+ * VERIFY-ON-TALLY (W18): the right source for PO rates is an owner question.
+ */
 export function costFor(item: StockItemMaster, date: string): RateResult {
   const c = asOf(item.standardCosts, date);
   if (c && c.rateE4 > 0 && (!c.unit || !item.baseUnit || c.unit === item.baseUnit))

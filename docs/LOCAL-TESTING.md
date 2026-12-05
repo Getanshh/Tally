@@ -126,8 +126,9 @@ stop it (Ctrl+C) when you're done.
 
 ## E. Try entries (Phase 2, TEST company only)
 
-TallyBridge can now make **receipts, payments, contras, journals, new party ledgers, and sales
-invoices, credit notes and sales orders with items**. Writing
+TallyBridge can now make **receipts, payments, contras, journals, new party ledgers, sales
+invoices, credit notes and sales orders with items, and purchase orders, purchase invoices (against
+a PO) and debit notes**. Writing
 is off until you switch it on **on the agent**: the cloud and Claude can't switch it on.
 
 1. Get the latest version, in `C:\tally-bridge`:
@@ -162,6 +163,18 @@ is off until you switch it on **on the agent**: the cloud and Claude can't switc
    ledger (your sales ledger)."_ Give only quantities: TallyBridge takes each rate from Tally (the
    party's price level, otherwise the item's standard rate) and works out GST. Compare the preview
    with what Tally would charge, post it, then check the invoice in Tally (W11–W17).
+7. Purchases: add your exact purchase order, purchase and debit note type names to
+   `ALLOWED_VOUCHER_TYPES` and restart the agent. If the agent already has a saved permission policy
+   (from section F), the three new purchase entries start **Off**: switch them on in Permissions
+   with the Super Admin's code. Then, for example:
+   - _"Using TallyBridge, make a purchase order to (a TEST supplier) dated 1 December 2026: 100 of
+     (an item) into (a godown), purchase ledger (your purchase ledger)."_ The rate is the item's
+     standard cost in Tally (W18).
+   - _"Show purchase order (number) of 1 December 2026"_: ordered, invoiced and pending per item.
+   - _"Enter the supplier's invoice (their number) dated 1 December 2026 against that PO: 60 of
+     (the item)."_ Rates come from the PO; asking for more than is pending is refused. Open it in
+     Tally and check the Supplier Invoice No. and the PO link (W19–W21).
+   - _"Make a debit note against purchase (number) of 1 December 2026 for 10 of (the item)."_ (W22)
 
 Things to know:
 
@@ -227,7 +240,7 @@ the agent's key, paired devices, authenticators and permissions; each browser th
 
 ## What isn't in this step yet
 
-Purchase invoices, purchase orders and debit notes; items that track batches; approvals (the Confirm
-and Approval levels); modify, cancel and delete. Also still to come: the Windows app wrapper and
+Purchase invoices without a purchase order and receipt notes (W23); items that track batches;
+approvals (the Confirm and Approval levels); modify, cancel and delete. Also still to come: the Windows app wrapper and
 installer, the mobile app, encrypted backup of the agent's history, the central Super Admin portal for
 our company, and deployment.

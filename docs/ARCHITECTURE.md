@@ -196,4 +196,7 @@ sales invoices, credit notes, sales orders; rates from price levels or standard 
 item and the states, godown on every line). **Step 3 done** (device pairing and end-to-end
 encryption between apps and agent; authenticator enrolment, backup codes and recovery; the permission
 policy in the agent, changed only with the Super Admin's code; Devices and Permissions screens).
-Next: the purchase side (purchase orders, purchase invoices linked to POs, debit notes).
+**Step 4 done** (purchase side: purchase orders at the item's standard cost, purchase invoices that
+must be against a PO with quantities checked against what is pending and rates from the PO, debit
+notes at the purchase invoice's rates; the supplier's invoice number is never entered twice).
+Next: review of Phase 2, then Phase 3 (approvals, modify/cancel/delete, mobile).

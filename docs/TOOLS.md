@@ -32,14 +32,18 @@ plainly when Tally is unreachable.
 
 Every entry is two calls. Nothing reaches Tally until the user has seen the preview and said yes.
 
-| Tool                                   | Purpose                                                                                                                          | Status       |
-| -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------ |
-| `list_voucher_types`                   | Exact voucher type names and the predefined type each is based on                                                                | done         |
-| `prepare_voucher`                      | Receipt, payment, contra or journal → `invalid` (with exact-name candidates), `blocked` (agent policy) or `ready` with a preview | done         |
-| `prepare_party`                        | New customer/supplier ledger → refused if the same or a similar name, or the same GSTIN, exists                                  | done         |
-| `post_entry`                           | Post a confirmed preview (`preview_id` + `preview_hash`): re-check, post with no retry, read back, compare every line            | done         |
-| `entry_status`                         | previewed / posted / failed / failed_verify / unknown                                                                            | done         |
-| sales/purchase invoices, orders, notes | With items, price levels and GST                                                                                                 | Phase 2 next |
+| Tool                   | Purpose                                                                                                                          | Status |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------ |
+| `list_voucher_types`   | Exact voucher type names and the predefined type each is based on                                                                | done   |
+| `prepare_voucher`      | Receipt, payment, contra or journal → `invalid` (with exact-name candidates), `blocked` (agent policy) or `ready` with a preview | done   |
+| `prepare_party`        | New customer/supplier ledger → refused if the same or a similar name, or the same GSTIN, exists                                  | done   |
+| `post_entry`           | Post a confirmed preview (`preview_id` + `preview_hash`): re-check, post with no retry, read back, compare every line            | done   |
+| `entry_status`         | previewed / posted / failed / failed_verify / unknown                                                                            | done   |
+| `list_godowns`         | Exact godown names (every item line needs one)                                                                                   | done   |
+| `prepare_invoice`      | Sales invoice, credit note or sales order with items: rates from the price level or standard rate, GST from the item and states  | done   |
+| `list_purchase_orders` | Purchase orders in a date range, optionally for one supplier                                                                     | done   |
+| `get_purchase_order`   | One PO: ordered, invoiced and pending quantity per item, and its rate                                                            | done   |
+| `prepare_purchase`     | Purchase order (standard cost), purchase invoice against a PO (rate from the PO, at most the pending quantity), debit note       | done   |
 
 Results: `post_entry` returns `posted` with the voucher number when Tally's read-back matches;
 `FAILED_VERIFY` (a person must check it in Tally, never auto-fixed) when it doesn't; and
@@ -48,13 +52,10 @@ Results: `post_entry` returns `posted` with the voucher number when Tally's read
 
 ## Approval tools (Phase 3)
 
-| Tool                       | Purpose                                               | Status            |
-| -------------------------- | ----------------------------------------------------- | ----------------- |
-| `propose_purchase_order`   | Validate + store a PENDING purchase order proposal    | planned (Phase 2) |
-| `propose_sales_invoice`    | Same for sales; rate from price level / standard rate | planned (Phase 3) |
-| `propose_purchase_invoice` | Same for purchases; optionally linked to a PO         | planned (Phase 3) |
-| `get_proposal_status`      | Status + verification result                          | planned (Phase 2) |
-| `list_proposals`           | Recent proposals, filterable by status                | planned (Phase 2) |
+| Tool                  | Purpose                                | Status            |
+| --------------------- | -------------------------------------- | ----------------- |
+| `get_proposal_status` | Status + verification result           | planned (Phase 2) |
+| `list_proposals`      | Recent proposals, filterable by status | planned (Phase 2) |
 
 Every proposal response ends with a sentence for Claude to relay, e.g.
 _"Proposal PO-2026-00042 is waiting for approval in the Tally Bridge app. Nothing has been posted to Tally yet."_
