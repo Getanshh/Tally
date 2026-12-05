@@ -82,10 +82,25 @@ interface Stmt {
   get(...args: unknown[]): unknown;
   all(...args: unknown[]): unknown[];
 }
-interface SqliteDb {
+export interface SqliteDb {
   exec(sql: string): void;
   prepare(sql: string): Stmt;
   close(): void;
+}
+
+/** Open a SQLite database with Node's built-in driver (`path` = a file, or ":memory:"). */
+export async function openSqlite(path: string): Promise<SqliteDb> {
+  // node:sqlite prints an ExperimentalWarning on Node 22; keep it out of the agent's log.
+  const original = process.emitWarning;
+  process.emitWarning = ((w: string | Error, ...rest: unknown[]) => {
+    const msg = typeof w === "string" ? w : w.message;
+    if (msg.includes("SQLite")) return;
+    (original as (...a: unknown[]) => void).call(process, w, ...rest);
+  }) as typeof process.emitWarning;
+  const { DatabaseSync } = await import("node:sqlite");
+  process.emitWarning = original;
+  if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
+  return new DatabaseSync(path) as unknown as SqliteDb;
 }
 
 export class History {
@@ -104,17 +119,7 @@ export class History {
 
   /** `path` = a file, or ":memory:" for tests. */
   static async open(path: string): Promise<History> {
-    // node:sqlite prints an ExperimentalWarning on Node 22; keep it out of the agent's log.
-    const original = process.emitWarning;
-    process.emitWarning = ((w: string | Error, ...rest: unknown[]) => {
-      const msg = typeof w === "string" ? w : w.message;
-      if (msg.includes("SQLite")) return;
-      (original as (...a: unknown[]) => void).call(process, w, ...rest);
-    }) as typeof process.emitWarning;
-    const { DatabaseSync } = await import("node:sqlite");
-    process.emitWarning = original;
-    if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
-    return new History(new DatabaseSync(path) as unknown as SqliteDb);
+    return new History(await openSqlite(path));
   }
 
   append(input: HistoryInput): HistoryEntry {

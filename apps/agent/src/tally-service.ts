@@ -6,19 +6,23 @@ import {
   REPORTS,
   TallyError,
   TallyReadClient,
+  parseGroups,
   parseLedgers,
   parseStockItems,
   parseVoucherIndex,
+  parseVoucherTypes,
   parseVouchers,
   requestCatalog,
+  type GroupRecord,
   type LedgerRecord,
   type StockItemRecord,
   type TallyConnectionConfig,
   type VoucherRecord,
+  type VoucherTypeRecord,
 } from "@tally-bridge/tally-client";
 import type { ReadQuery } from "@tally-bridge/protocol";
-import type { FetchLike } from "@tally-bridge/tally-client/transport";
-import { balanceText, formatRupees } from "./format";
+import { TallyTransport, type FetchLike } from "@tally-bridge/tally-client/transport";
+import { Masters, balanceText, formatRupees, rankByName, type MasterSnapshot } from "@tally-bridge/core";
 
 export interface TallyServiceOptions {
   tally: TallyConnectionConfig;
@@ -43,37 +47,39 @@ export class QueryError extends Error {
 const MAX_RANGE_DAYS = 92;
 const norm = (s: string): string => s.toLowerCase().replace(/\s+/g, " ").trim();
 
-/** Rank names for a search: exact > starts with > all words contained. */
-function rank<T extends { name: string }>(
-  items: readonly T[],
-  text: string,
-  limit: number,
-): { matches: T[]; total: number } {
-  const q = norm(text);
-  const words = q.split(" ");
-  const scored: [number, T][] = [];
-  for (const it of items) {
-    const n = norm(it.name);
-    const score = n === q ? 0 : n.startsWith(q) ? 1 : words.every((w) => n.includes(w)) ? 2 : -1;
-    if (score >= 0) scored.push([score, it]);
-  }
-  scored.sort((a, b) => a[0] - b[0] || a[1].name.localeCompare(b[1].name));
-  return { matches: scored.slice(0, limit).map(([, it]) => it), total: scored.length };
-}
+const rank = rankByName;
 
 const daysBetween = (a: string, b: string): number => (Date.parse(b) - Date.parse(a)) / 86_400_000;
 
 export class TallyService {
   private readonly client: TallyReadClient;
+  /** ONE serialised connection, shared by reads and the poster: Tally never gets two at once. */
+  readonly transport: TallyTransport;
   private readonly ttl: number;
   private readonly cache = new Map<
     string,
-    { at: number; ledgers?: LedgerRecord[]; items?: StockItemRecord[] }
+    {
+      at: number;
+      ledgers?: LedgerRecord[];
+      items?: StockItemRecord[];
+      groups?: GroupRecord[];
+      voucherTypes?: VoucherTypeRecord[];
+    }
   >();
 
   constructor(private readonly opts: TallyServiceOptions) {
-    this.client = new TallyReadClient(opts.tally, opts.fetchImpl);
+    this.transport = new TallyTransport(opts.tally, opts.fetchImpl);
+    this.client = new TallyReadClient(opts.tally, undefined, this.transport);
     this.ttl = opts.cacheTtlMs ?? 10 * 60_000;
+  }
+
+  get educational(): boolean {
+    return this.opts.educational;
+  }
+
+  /** Forget cached masters (after a write, or before re-checking one). */
+  invalidate(company: string): void {
+    this.cache.delete(company);
   }
 
   /** Tally's "current date" for a range, honouring the Educational-mode limit. */
@@ -123,6 +129,58 @@ export class TallyService {
     const e = this.entry(company);
     e.ledgers ??= parseLedgers((await this.client.export(requestCatalog.ledgersLite(company))).root);
     return e.ledgers;
+  }
+
+  async groups(company: string): Promise<GroupRecord[]> {
+    const e = this.entry(company);
+    e.groups ??= parseGroups((await this.client.export(requestCatalog.groups(company))).root);
+    return e.groups;
+  }
+
+  async voucherTypes(company: string): Promise<VoucherTypeRecord[]> {
+    const e = this.entry(company);
+    e.voucherTypes ??= parseVoucherTypes(
+      (await this.client.export(requestCatalog.voucherTypes(company))).root,
+    );
+    return e.voucherTypes;
+  }
+
+  /**
+   * The masters a write is checked against. `fresh` re-reads everything from Tally (always before
+   * posting: safety rule 7); otherwise the 10-minute cache may be used for a preview.
+   */
+  async masters(company: string, opts: { fresh: boolean }): Promise<Masters> {
+    if (opts.fresh) this.invalidate(company);
+    const h = await this.client.health();
+    const booksFrom = h.companies.find((c) => c.name === company)?.booksFrom ?? null;
+    const snapshot: MasterSnapshot = {
+      company,
+      booksFrom,
+      ledgers: (await this.ledgers(company)).map((l) => ({
+        name: l.name,
+        group: l.group,
+        gstin: l.gstin,
+        state: l.state,
+        billWise: l.billWise,
+      })),
+      groups: await this.groups(company),
+      voucherTypes: await this.voucherTypes(company),
+    };
+    return new Masters(snapshot);
+  }
+
+  /** Vouchers on `date` whose Reference is exactly `reference` (duplicate check and read-back). */
+  async vouchersWithReference(company: string, date: string, reference: string): Promise<VoucherRecord[]> {
+    const { root } = await this.client.export(
+      requestCatalog.vouchers(company, date, date, { marker: reference, currentDate: this.cur(date) }),
+    );
+    return parseVouchers(root).filter((v) => v.reference === reference && v.date === date);
+  }
+
+  /** Fresh read of one ledger by exact name (read-back of a new party). */
+  async ledgerFresh(company: string, name: string): Promise<LedgerRecord | null> {
+    this.invalidate(company);
+    return (await this.ledgers(company)).find((l) => l.name === name) ?? null;
   }
 
   async stockItems(company: string): Promise<StockItemRecord[]> {
@@ -260,6 +318,22 @@ export class TallyService {
           }${rows.length > shown.length ? `; showing the latest ${shown.length}` : ""}.`,
         };
       }
+      case "voucherTypes": {
+        const company = await this.company(q.company);
+        const m = await this.masters(company, { fresh: false });
+        const types = (await this.voucherTypes(company)).map((t) => ({
+          name: t.name,
+          baseType: m.baseVoucherType(t.name),
+          active: t.active,
+        }));
+        return {
+          company,
+          voucherTypes: types,
+          summary: `${types.length} voucher type(s) in ${company}.`,
+        };
+      }
+      case "entryStatus":
+        throw new QueryError("Entry status is answered by the writer.", "BAD_REQUEST");
       case "getVoucher": {
         const company = await this.company(q.company);
         const v = (await this.vouchersOn(company, q.date)).find(

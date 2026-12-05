@@ -10,11 +10,18 @@
  *   TALLY_HOST / TALLY_PORT default 127.0.0.1 / 9000
  *   TALLY_COMPANY           exact company name to use by default (e.g. the TEST company)
  *   TALLY_EDUCATIONAL       "true" if Tally runs in Educational mode
+ *
+ * Writing to Tally (the agent enforces these itself; the cloud can't change them):
+ *   TALLY_WRITE_ENABLED     "true" to allow any posting (default: off)
+ *   WRITE_ALLOWED_COMPANIES exact company names, comma-separated (TEST companies only in development)
+ *   ALLOWED_VOUCHER_TYPES   exact voucher type names Claude may create, comma-separated
+ *   DIRECT_CAP_INR          largest entry posted without approval (optional)
+ *   PARTY_CREATION          "off" to stop new parties being created (default: allowed, D24)
  */
 import { resolve, join } from "node:path";
 import { parseArgs } from "node:util";
 import { connectionConfigFromEnv } from "@tally-bridge/tally-client";
-import { AGENT_VERSION, enrol, loadIdentity, saveIdentity, startAgent } from "./index";
+import { AGENT_VERSION, enrol, loadIdentity, saveIdentity, startAgent, writePolicyFromEnv } from "./index";
 
 const argv = process.argv.slice(2).filter((a, i) => !(i === 0 && a === "--"));
 const { values } = parseArgs({
@@ -46,6 +53,14 @@ if (!identity) {
   process.exit(1);
 }
 
+let writePolicy;
+try {
+  writePolicy = writePolicyFromEnv();
+} catch (err) {
+  console.error(`✖ Write settings: ${err instanceof Error ? err.message : String(err)}`);
+  process.exit(1);
+}
+
 const agent = await startAgent({
   cloudUrl: identity.cloudUrl,
   token: identity.token,
@@ -55,9 +70,17 @@ const agent = await startAgent({
   tally: connectionConfigFromEnv(),
   ...(process.env.TALLY_COMPANY ? { defaultCompany: process.env.TALLY_COMPANY } : {}),
   educational: process.env.TALLY_EDUCATIONAL === "true",
+  writePolicy,
 });
 console.log(
   `TallyBridge agent ${AGENT_VERSION} for "${identity.companyName}". Tally at ${process.env.TALLY_HOST ?? "127.0.0.1"}:${process.env.TALLY_PORT ?? "9000"}. Press Ctrl+C to stop.`,
+);
+console.log(
+  writePolicy.writeEnabled
+    ? `Writing to Tally is ON for: ${writePolicy.writeAllowedCompanies.join(", ") || "(no company listed, so nothing)"}; voucher types: ${
+        writePolicy.allowedVoucherTypes.join(", ") || "(none)"
+      }; new parties: ${writePolicy.partyCreation}.`
+    : "Writing to Tally is OFF (read-only). Set TALLY_WRITE_ENABLED=true to allow entries.",
 );
 const shutdown = () => {
   agent.stop();
