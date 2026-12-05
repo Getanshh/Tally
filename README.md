@@ -6,7 +6,7 @@ Lets Claude read data from TallyPrime and prepare purchase orders and invoices *
 posting an unreviewed entry**. Claude only creates _proposals_; a person approves each one in a
 desktop app before it is posted, and every posted voucher is read back and verified.
 
-> **Status: Phase 0 (scaffold & connectivity).** Nothing in this repository writes to Tally yet.
+> **Status: Phase 1 in progress (read-only).** Cloud, Claude connector, agent and desktop app run locally; nothing writes to Tally yet. Try it: [`docs/LOCAL-TESTING.md`](docs/LOCAL-TESTING.md).
 
 - Rules every contributor (human or Claude) must follow: [`CLAUDE.md`](CLAUDE.md)
 - Product specification: [`docs/PRODUCT.md`](docs/PRODUCT.md)
@@ -24,5 +24,6 @@ Requires Node 20+ and pnpm 10 (`corepack enable`).
 ```bash
 pnpm install
 pnpm check       # lint, format check, typecheck, tests
-pnpm mock-tally  # fake Tally on http://127.0.0.1:9000
+pnpm dev         # pretend Tally + cloud + desktop app (http://localhost:5173)
+pnpm agent:mock --enrol <CODE>   # in a second terminal
 ```

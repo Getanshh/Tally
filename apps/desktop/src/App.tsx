@@ -1,0 +1,200 @@
+import { useEffect, useState } from "react";
+import {
+  api,
+  ApiError,
+  canSeeAll,
+  roleName,
+  session,
+  type Membership,
+  type Overview,
+  type User,
+} from "./api";
+import { Icon } from "./icons";
+import { useAsync } from "./ui";
+import { Auth } from "./screens/Auth";
+import { Dashboard } from "./screens/Dashboard";
+import { Connect } from "./screens/Connect";
+import { Activity } from "./screens/Activity";
+import { Users } from "./screens/Users";
+import { CheckTally } from "./screens/CheckTally";
+
+type Page = "dashboard" | "connect" | "check" | "activity" | "users";
+const pages: { id: Page; label: string; icon: () => JSX.Element; adminOnly?: boolean }[] = [
+  { id: "dashboard", label: "Dashboard", icon: Icon.dashboard },
+  { id: "connect", label: "Connect", icon: Icon.connect },
+  { id: "check", label: "Check Tally", icon: Icon.search },
+  { id: "activity", label: "Activity", icon: Icon.activity },
+  { id: "users", label: "Users", icon: Icon.users, adminOnly: true },
+];
+const later: { label: string; icon: () => JSX.Element; when: string }[] = [
+  { label: "Approvals", icon: Icon.approvals, when: "Phase 3" },
+  { label: "Permissions", icon: Icon.lock, when: "Phase 2" },
+  { label: "Devices", icon: Icon.devices, when: "Soon" },
+];
+
+const pageFromHash = (): Page => {
+  const h = location.hash.replace("#", "") as Page;
+  return pages.some((p) => p.id === h) ? h : "dashboard";
+};
+
+export function App() {
+  const [me, setMe] = useState<{ user: User; companies: Membership[] } | null>(null);
+  const [booting, setBooting] = useState(true);
+  const [companyId, setCompanyId] = useState<string | null>(null);
+  const [page, setPage] = useState<Page>(pageFromHash);
+
+  useEffect(() => {
+    const onHash = () => setPage(pageFromHash());
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
+
+  useEffect(() => {
+    if (!session.get()) {
+      setBooting(false);
+      return;
+    }
+    api<{ user: User; companies: Membership[] }>("/me")
+      .then((r) => {
+        setMe(r);
+        setCompanyId(r.companies[0]?.companyId ?? null);
+      })
+      .catch(() => session.set(null))
+      .finally(() => setBooting(false));
+  }, []);
+
+  if (booting) return null;
+  if (!me) {
+    return (
+      <Auth
+        onDone={(r) => {
+          setMe({ user: r.user, companies: r.companies });
+          setCompanyId(r.companies[0]?.companyId ?? null);
+        }}
+      />
+    );
+  }
+  const membership = me.companies.find((c) => c.companyId === companyId);
+  const go = (p: string) => {
+    location.hash = p;
+  };
+  const signOut = () => {
+    void api("/logout", { body: {} }).catch(() => undefined);
+    session.set(null);
+    setMe(null);
+  };
+
+  return (
+    <div className="app">
+      <nav className="sidebar" aria-label="Main">
+        <div className="brand">
+          <span className="brand-mark">
+            <Icon.logo />
+          </span>
+          TallyBridge
+        </div>
+        {pages
+          .filter((p) => !p.adminOnly || (membership && canSeeAll(membership.role)))
+          .map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              className="nav"
+              aria-current={page === p.id ? "page" : undefined}
+              onClick={() => go(p.id)}
+            >
+              <p.icon />
+              {p.label}
+            </button>
+          ))}
+        {later.map((l) => (
+          <button key={l.label} type="button" className="nav" disabled>
+            <l.icon />
+            {l.label}
+            <span className="soon">{l.when}</span>
+          </button>
+        ))}
+        <div className="sidebar-foot">
+          {me.companies.length > 1 && (
+            <select
+              className="input"
+              aria-label="Company"
+              value={companyId ?? ""}
+              onChange={(e) => setCompanyId(e.target.value)}
+            >
+              {me.companies.map((c) => (
+                <option key={c.companyId} value={c.companyId}>
+                  {c.companyName}
+                </option>
+              ))}
+            </select>
+          )}
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <div className="avatar" aria-hidden="true">
+              {me.user.name.slice(0, 2).toUpperCase()}
+            </div>
+            <div style={{ display: "flex", flexDirection: "column", minWidth: 0, flex: 1 }}>
+              <span style={{ fontSize: 13, fontWeight: 600 }}>{me.user.name}</span>
+              <span className="muted" style={{ fontSize: 12 }}>
+                {membership ? roleName[membership.role] : ""}
+              </span>
+            </div>
+          </div>
+          <button type="button" className="btn secondary small" onClick={signOut}>
+            Sign out
+          </button>
+        </div>
+      </nav>
+      <main className="main">
+        {membership ? (
+          <CompanyPage
+            key={membership.companyId}
+            membership={membership}
+            page={page}
+            userId={me.user.id}
+            go={go}
+          />
+        ) : (
+          <p className="muted">You aren't part of a company yet.</p>
+        )}
+      </main>
+    </div>
+  );
+}
+
+function CompanyPage({
+  membership,
+  page,
+  userId,
+  go,
+}: {
+  membership: Membership;
+  page: Page;
+  userId: string;
+  go: (p: string) => void;
+}) {
+  const cid = membership.companyId;
+  const overview = useAsync(() => api<Overview>(`/companies/${cid}`), [cid, page]);
+  // Keep the agent status fresh.
+  useEffect(() => {
+    const t = setInterval(overview.reload, 10_000);
+    return () => clearInterval(t);
+  }, [cid]);
+  if (overview.error) return <p className="muted">{overview.error}</p>;
+  if (!overview.data) return <p className="muted">Loading…</p>;
+  const o = overview.data;
+  switch (page) {
+    case "connect":
+      return <Connect companyId={cid} overview={o} refresh={overview.reload} />;
+    case "check":
+      return <CheckTally companyId={cid} agentOnline={o.agent.online} />;
+    case "activity":
+      return <Activity companyId={cid} role={o.role} agentOnline={o.agent.online} />;
+    case "users":
+      return <Users companyId={cid} role={o.role} meId={userId} />;
+    default:
+      return <Dashboard companyId={cid} overview={o} go={go} />;
+  }
+}
+
+export { ApiError };

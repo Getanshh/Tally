@@ -92,7 +92,9 @@ linking, etc.): [`docs/DECISIONS.md`](docs/DECISIONS.md). Items still unconfirme
 pnpm install
 pnpm check         # lint + format check + typecheck + tests
 pnpm test
-pnpm mock-tally    # fake Tally on 127.0.0.1:9000 using synthetic fixtures
+pnpm dev           # pretend Tally (:9900) + cloud (:8787) + desktop app (:5173)
+pnpm agent:mock    # agent against the pretend Tally (first time: --enrol <CODE>)
+pnpm mock-tally    # fake Tally alone
 pnpm capture-fixtures --company "<TEST company>"   # run on the Tally server only
 ```
 
@@ -102,6 +104,8 @@ pnpm capture-fixtures --company "<TEST company>"   # run on the Tally server onl
 - `apps/mock-tally` — fixture-replaying fake Tally
 - `scripts/capture-fixtures.ts` — records real responses from the TEST company
 - `packages/protocol` — Zod schemas for agent ⇄ cloud messages and the agent's operation allow-list
-- Planned: `apps/agent` (Tally computer), `apps/desktop` (Electron), `apps/mobile` (Expo),
-  `apps/cloud` (thin: registry, licences, accounts, devices, MCP connector, relay), `packages/core`,
-  `packages/poster`, `packages/crypto`, `packages/ui-tokens`, `packages/db`. See `docs/ARCHITECTURE.md`.
+- `apps/cloud` — thin cloud: companies, licences, accounts, agents relay, Claude MCP connector + OAuth
+- `apps/agent` — runs on the Tally computer: read queries, history (hash-chained SQLite), refuses writes
+- `apps/desktop` — desktop app (React; browser in dev): dashboard, connect, check Tally, activity, users
+- Planned: `apps/mobile` (Expo), `packages/core`, `packages/poster`, `packages/crypto`, Electron shell,
+  central Super Admin portal. See `docs/ARCHITECTURE.md`.

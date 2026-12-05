@@ -23,7 +23,15 @@ const MCP_SERVER_FORBIDDEN_IMPORTS = [
 
 export default tseslint.config(
   {
-    ignores: ["**/node_modules/**", "**/dist/**", "**/out/**", "coverage/**", "apps/mock-tally/fixtures/**"],
+    ignores: [
+      "**/node_modules/**",
+      "**/dist/**",
+      "**/out/**",
+      "coverage/**",
+      "apps/mock-tally/fixtures/**",
+      "data/**",
+      "agent-data/**",
+    ],
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,
@@ -38,6 +46,10 @@ export default tseslint.config(
       "no-console": "off",
       eqeqeq: ["error", "always"],
     },
+  },
+  {
+    files: ["apps/desktop/src/**/*.{ts,tsx}"],
+    languageOptions: { globals: { ...globals.browser } },
   },
   {
     files: ["**/*.ts", "**/*.tsx"],

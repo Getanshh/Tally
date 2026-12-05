@@ -10,6 +10,8 @@
  * Embedded PostgreSQL (PGlite) for local development and tests; real PostgreSQL via
  * DATABASE_URL in production. The same SQL runs on both.
  */
+import { mkdirSync } from "node:fs";
+import { dirname } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import pg from "pg";
 
@@ -98,6 +100,7 @@ const scope = async (q: { query: (s: string, p?: unknown[]) => Promise<unknown> 
 class PgliteDb implements Db {
   private constructor(private readonly pg: PGlite) {}
   static async open(dir: string): Promise<PgliteDb> {
+    if (dir !== "memory") mkdirSync(dirname(dir), { recursive: true });
     const db = new PGlite(dir === "memory" ? undefined : dir);
     await db.exec(SCHEMA);
     return new PgliteDb(db);

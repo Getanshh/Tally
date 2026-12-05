@@ -135,8 +135,8 @@ duplicate checks, and every entry is attributable and reversible by an approved 
 ## Technology (defaults; can change)
 
 - Agent and cloud: Node.js + TypeScript (agent bundled to a single Windows executable).
-- Cloud: Fastify, PostgreSQL with row-level security, MCP TypeScript SDK, OAuth 2.1.
-- Desktop app: Electron + React + TypeScript.
+- Cloud: Express (the MCP SDK's OAuth router is Express-based), PostgreSQL with row-level security (embedded PGlite for local development and tests), MCP TypeScript SDK, OAuth 2.1.
+- Desktop app: React + TypeScript (Vite); runs in the browser during development, Electron shell with the installer.
 - Mobile app: React Native (Expo) + TypeScript.
 - Shared TypeScript packages: protocol, core (display parts), crypto, ui-tokens, API client.
 

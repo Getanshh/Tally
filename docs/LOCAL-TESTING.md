@@ -1,0 +1,102 @@
+# Testing TallyBridge locally (Phase 1, step 1)
+
+What runs: the **cloud** (with an embedded database), the **desktop app** (in your browser for
+now), the **agent**, and either a **pretend Tally** with invented data or your **real TallyPrime**
+with the TEST company. Everything runs on your own computer; nothing is deployed.
+
+Everything here is **read-only**: the agent refuses every write to Tally in this phase.
+
+## One-time setup
+
+You did these on your laptop already for the fixture capture (Node.js, Git, pnpm, the project in
+`C:\tally-bridge`). Then:
+
+```powershell
+cd C:\tally-bridge
+git pull
+pnpm install
+```
+
+## A. Try it with the pretend Tally (no Tally needed)
+
+1. Start everything:
+   ```powershell
+   pnpm dev
+   ```
+   Leave this window open. It starts the pretend Tally (port 9900), the cloud
+   (http://localhost:8787) and the desktop app (http://localhost:5173).
+2. Open **http://localhost:5173** in Chrome or Edge and choose **Create company**. You become its
+   Super Admin, with a 30-day trial.
+3. Go to **Connect → Create enrolment code**. Copy the code (e.g. `TB-3L6B-ULVG`).
+4. Open a **second** PowerShell window:
+   ```powershell
+   cd C:\tally-bridge
+   pnpm agent:mock --enrol TB-XXXX-XXXX
+   ```
+   It says _Enrolled…_ and then _Connected to the TallyBridge cloud_. Leave it running.
+5. Back in the app, the **Dashboard** turns green: _Agent online_, _TallyPrime reachable_.
+6. **Check Tally**: try _Find ledger_ → `ram`, _Ledger balance_ → `Shree Ram Traders`,
+   _Vouchers_ → 1 to 31 January 2026.
+7. **Activity** shows every request: who, what, from where, how long.
+8. **Users**: add an Admin or a Viewer with a temporary password, then sign in as them in another
+   browser window to see what each role can do.
+
+Next time, `pnpm dev` and then `pnpm agent:mock` (no code needed; the agent remembers its enrolment
+in `agent-data\mock`).
+
+## B. Try it with your real TallyPrime (TEST company)
+
+1. Open TallyPrime with **BAIJAY INTERNATIONAL PRIVATE LIMITED TEST** and check
+   http://localhost:9000 says _TallyPrime Server is Running_.
+2. Run `pnpm dev` as above (the pretend Tally starts too; it uses port 9900 and doesn't get in the
+   way).
+3. In the app, **Connect → Create enrolment code**.
+4. In a second PowerShell window, tell the agent which company to use, then enrol:
+   ```powershell
+   cd C:\tally-bridge
+   $env:TALLY_COMPANY = "BAIJAY INTERNATIONAL PRIVATE LIMITED TEST"
+   $env:TALLY_EDUCATIONAL = "true"
+   pnpm agent --enrol TB-XXXX-XXXX
+   ```
+   Leave out the `TALLY_EDUCATIONAL` line on licensed Tally.
+5. **Check Tally** now answers from your real TEST company.
+   - The first ledger or item search takes longer (your company has ~4,800 ledgers and ~9,600 items);
+     after that they're cached for 10 minutes.
+   - Voucher lists are limited to 92 days per request.
+   - In Educational mode, opening a voucher on dates other than the 1st, 2nd or 31st uses a slower
+     route; that's expected.
+
+If the agent was enrolled earlier for the pretend Tally, it keeps that enrolment in a separate
+folder (`agent-data\mock`); the real one lives in `agent-data`.
+
+## C. Try Claude (optional, needs a public address)
+
+Claude on the web, desktop and phone can only reach a **public HTTPS** address, not `localhost`.
+Until we deploy (later in Phase 1), you can try it with a temporary tunnel:
+
+1. Install Cloudflare's tunnel tool: `winget install Cloudflare.cloudflared`
+2. Start a tunnel to the cloud: `cloudflared tunnel --url http://localhost:8787`. It prints an
+   address like `https://something.trycloudflare.com`.
+3. Stop `pnpm dev`, then start it again with that address:
+   ```powershell
+   $env:PUBLIC_URL = "https://something.trycloudflare.com"
+   pnpm dev
+   ```
+4. In Claude: **Settings → Connectors → Add custom connector**, name it TallyBridge, URL
+   `https://something.trycloudflare.com/mcp`. Click **Connect**, sign in with your TallyBridge
+   email, then ask _"What's the closing balance of Shree Ram Traders?"_.
+
+The tunnel address changes every time and is public while it runs: only use it with test data, and
+stop it (Ctrl+C) when you're done.
+
+## Starting over
+
+Stop everything (Ctrl+C in both windows), then delete the `data` and `agent-data` folders inside
+`C:\tally-bridge`. Next `pnpm dev` starts with an empty database.
+
+## What isn't in this step yet
+
+The Windows app wrapper and installer for the desktop app and the agent (they run from the project
+folder for now), device pairing and end-to-end encryption between the apps and the agent,
+authenticator sign-in for Admins, the central Super Admin portal for our company, and deployment.
+These are the next steps of Phase 1.

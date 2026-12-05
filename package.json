@@ -2,7 +2,7 @@
   "name": "tally-bridge",
   "private": true,
   "version": "0.0.0",
-  "description": "Tally ↔ Claude bridge: read-only MCP server + human approval desktop app for TallyPrime",
+  "description": "Tally \u2194 Claude bridge: read-only MCP server + human approval desktop app for TallyPrime",
   "type": "module",
   "packageManager": "pnpm@10.28.0",
   "engines": {
@@ -17,7 +17,12 @@
     "test:watch": "vitest",
     "mock-tally": "pnpm --filter @tally-bridge/mock-tally start",
     "capture-fixtures": "pnpm --filter @tally-bridge/scripts capture",
-    "check": "pnpm lint && pnpm format:check && pnpm typecheck && pnpm test"
+    "check": "pnpm lint && pnpm format:check && pnpm typecheck && pnpm test",
+    "dev": "node scripts/dev.mjs",
+    "cloud": "pnpm --filter @tally-bridge/cloud start",
+    "agent": "node scripts/agent.mjs",
+    "agent:mock": "node scripts/agent.mjs --mock",
+    "desktop": "pnpm --filter @tally-bridge/desktop dev"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.0",
