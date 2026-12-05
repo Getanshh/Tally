@@ -3,6 +3,7 @@ import type { AddressInfo } from "node:net";
 import { decodeTallyResponse, escapeXml } from "@tally-bridge/tally-client";
 import { loadFixtures, type Fixture } from "./fixtures";
 import { extractRequestKey, matchFixture, type RequestKey } from "./matcher";
+import { ImportState, withExtra, type ImportFault } from "./imports";
 
 export interface MockTallyOptions {
   fixturesDirs: readonly string[];
@@ -30,6 +31,10 @@ export interface MockTally {
   requests: RequestLogEntry[];
   /** Highest number of requests handled at the same time (should stay 1 for our client). */
   readonly maxConcurrent: number;
+  /** What was imported (vouchers and ledgers created through the agent). */
+  imports: ImportState;
+  /** Make the next import misbehave (tests). */
+  failNextImport(fault: ImportFault): void;
   close(): Promise<void>;
 }
 
@@ -57,6 +62,7 @@ function readBody(req: IncomingMessage): Promise<Buffer> {
 export async function startMockTally(options: MockTallyOptions): Promise<MockTally> {
   const fixtures: Fixture[] = loadFixtures(options.fixturesDirs);
   const requests: RequestLogEntry[] = [];
+  const imports = new ImportState(fixtures);
   let inFlight = 0;
   let maxConcurrent = 0;
 
@@ -104,25 +110,42 @@ export async function startMockTally(options: MockTallyOptions): Promise<MockTal
         }
 
         const key = extractRequestKey(body);
+        if (key.tallyRequest && key.tallyRequest.toLowerCase() === "import") {
+          requests.push({ method: "POST", key, fixture: "import", body, at });
+          const out = imports.handleImport(body);
+          if (out.drop) {
+            req.socket.destroy();
+            return;
+          }
+          send(res, 200, out.body, "utf-8", true, "import");
+          return;
+        }
         if (key.tallyRequest && key.tallyRequest.toLowerCase() !== "export") {
-          // Phase 0: the mock does not simulate imports at all.
           requests.push({ method: "POST", key, fixture: null, body, at });
-          send(res, 200, "<RESPONSE>Mock Tally: import requests are not supported</RESPONSE>", "utf-8");
+          send(res, 200, "<RESPONSE>Unknown Request, cannot be processed</RESPONSE>", "utf-8");
           return;
         }
         const fixture = matchFixture(fixtures, key);
+        // Imported vouchers/ledgers appear in the matching exports, as they would in Tally.
+        const voucherExport = key.id === "TBVouchers" || key.id === "TBVoucherIndex";
+        const extra = voucherExport
+          ? imports.voucherXml(body)
+          : key.id === "TBLedgersLite"
+            ? imports.ledgerXml()
+            : "";
         requests.push({ method: "POST", key, fixture: fixture?.meta.name ?? null, body, at });
-        if (!fixture) {
+        // Like Tally, a voucher search with nothing in range is an empty list, not an error.
+        if (!fixture && !extra && !voucherExport) {
           send(res, 200, errorEnvelope(`Mock Tally: no fixture for ${JSON.stringify(key)}`), "utf-8");
           return;
         }
         send(
           res,
-          fixture.meta.httpStatus,
-          fixture.response,
-          fixture.meta.encoding,
-          fixture.meta.bom,
-          fixture.meta.name,
+          fixture?.meta.httpStatus ?? 200,
+          withExtra(fixture?.response ?? null, extra),
+          extra ? "utf-8" : (fixture?.meta.encoding ?? "utf-8"),
+          fixture?.meta.bom ?? true,
+          fixture?.meta.name ?? "imports",
         );
       } catch (err) {
         res.writeHead(500, { "Content-Type": "text/plain" });
@@ -146,6 +169,10 @@ export async function startMockTally(options: MockTallyOptions): Promise<MockTal
     requests,
     get maxConcurrent() {
       return maxConcurrent;
+    },
+    imports,
+    failNextImport(fault: ImportFault) {
+      imports.nextFault = fault;
     },
     close: () =>
       new Promise<void>((resolve, reject) => {

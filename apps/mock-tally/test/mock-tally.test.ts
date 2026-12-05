@@ -10,7 +10,12 @@ import {
   startMockTally,
   type MockTally,
 } from "../src";
-import { buildExportEnvelope, decodeTallyResponse, requestCatalog } from "@tally-bridge/tally-client";
+import {
+  buildExportEnvelope,
+  decodeTallyResponse,
+  parseImportResult,
+  requestCatalog,
+} from "@tally-bridge/tally-client";
 
 let mock: MockTally | undefined;
 afterEach(async () => {
@@ -25,9 +30,11 @@ describe("fixture loading & matching", () => {
       "banner",
       "companies",
       "day-book",
+      "groups",
       "ledgers-lite",
       "stock-items-lite",
       "voucher-index",
+      "voucher-types",
     ]);
     expect(fixtures.every((f) => f.meta.synthetic)).toBe(true);
   });
@@ -98,12 +105,39 @@ describe("mock HTTP server", () => {
     expect(await res.text()).toContain("<STATUS>0</STATUS>");
   });
 
-  it("never simulates imports", async () => {
+  const voucherImport = (lines: string, type = "Receipt") =>
+    `<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Import</TALLYREQUEST><TYPE>Data</TYPE><ID>Vouchers</ID></HEADER>` +
+    `<BODY><DESC><STATICVARIABLES><SVCURRENTCOMPANY>Charliee TEST (Synthetic)</SVCURRENTCOMPANY></STATICVARIABLES></DESC>` +
+    `<DATA><TALLYMESSAGE><VOUCHER VCHTYPE="${type}" ACTION="Create"><DATE>20260401</DATE><VOUCHERTYPENAME>${type}</VOUCHERTYPENAME>` +
+    `<REFERENCE>TB-MOCK00001</REFERENCE>${lines}</VOUCHER></TALLYMESSAGE></DATA></BODY></ENVELOPE>`;
+  const line = (ledger: string, amount: string) =>
+    `<ALLLEDGERENTRIES.LIST><LEDGERNAME>${ledger}</LEDGERNAME><ISDEEMEDPOSITIVE>${amount.startsWith("-") ? "Yes" : "No"}</ISDEEMEDPOSITIVE><AMOUNT>${amount}</AMOUNT></ALLLEDGERENTRIES.LIST>`;
+
+  it("simulates voucher imports like Tally: unknown ledgers and unbalanced vouchers are refused", async () => {
+    mock = await startMockTally({ fixturesDirs: [DEFAULT_FIXTURES_DIR] });
+    const post = async (xml: string) => (await fetch(mock!.url, { method: "POST", body: xml })).text();
+    expect(
+      parseImportResult(await post(voucherImport(line("HDFC Bank", "-10.00") + line("Nobody", "10.00"))))
+        .lineErrors,
+    ).toEqual(["Ledger 'Nobody' does not exist!"]);
+    expect(await post(voucherImport(line("HDFC Bank", "-10.00") + line("Ram Traders", "9.00")))).toContain(
+      "<ERRORS>1</ERRORS>",
+    );
+    expect(
+      await post(voucherImport(line("HDFC Bank", "-10.00") + line("Ram Traders", "10.00"), "Nope")),
+    ).toContain("does not exist");
+    const ok = await post(voucherImport(line("HDFC Bank", "-10.00") + line("Ram Traders", "10.00")));
+    expect(ok).toContain("<CREATED>1</CREATED>");
+    expect(mock.imports.vouchers).toHaveLength(1);
+    expect(mock.imports.vouchers[0]).toMatchObject({ number: "1", reference: "TB-MOCK00001" });
+  });
+
+  it("other non-export requests are refused", async () => {
     mock = await startMockTally({ fixturesDirs: [DEFAULT_FIXTURES_DIR] });
     const res = await fetch(mock.url, {
       method: "POST",
-      body: "<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Import</TALLYREQUEST></HEADER></ENVELOPE>",
+      body: "<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Execute</TALLYREQUEST></HEADER></ENVELOPE>",
     });
-    expect(await res.text()).toContain("not supported");
+    expect(await res.text()).toContain("Unknown Request");
   });
 });
