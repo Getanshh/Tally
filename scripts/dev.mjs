@@ -4,7 +4,11 @@ import { spawn } from "node:child_process";
 
 const colours = { "mock-tally": 35, cloud: 36, desktop: 32 };
 const run = (name, args) => {
-  const child = spawn("pnpm", args, { shell: true, env: process.env, stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawn(["pnpm", ...args].join(" "), {
+    shell: true,
+    env: process.env,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
   const prefix = `\x1b[${colours[name]}m${name.padEnd(10)}\x1b[0m│ `;
   const out = (buf) => process.stdout.write(buf.toString().replace(/^(?=.)/gm, prefix));
   child.stdout.on("data", out);
