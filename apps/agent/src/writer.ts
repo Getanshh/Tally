@@ -1,6 +1,7 @@
 /**
- * Writes to Tally, Phase 2 step 1: ledger vouchers (receipt, payment, contra, journal) and new
- * parties, at level Direct: prepare → the user confirms the preview in Claude → post.
+ * Writes to Tally, Phase 2: ledger vouchers (receipt, payment, contra, journal), sales-side
+ * vouchers with items (sales invoice, credit note, sales order) and new parties, at level Direct:
+ * prepare → the user confirms the preview in Claude → post.
  *
  * Everything is decided HERE, on the Tally computer (safety rule 1): masters are matched exactly
  * (rule 3), amounts are our own (rule 2), the local write policy applies (rule 5), every entry
@@ -10,21 +11,28 @@
 import { createHash, randomBytes } from "node:crypto";
 import {
   checkAccountingVoucher,
+  checkItemVoucher,
   checkNewParty,
   decideWrite,
+  formatPercent,
+  formatQuantity,
+  formatRate,
   formatRupees,
   issuesText,
+  itemVoucherSentence,
   type AccountingVoucher,
+  type ItemVoucher,
   type Checked,
   type Issue,
-  type Masters,
   type NewParty,
   type WritePolicy,
 } from "@tally-bridge/core";
 import {
   type Poster,
+  compareItemVoucher,
   compareParty,
   compareVoucher,
+  itemVoucherImportXml,
   partyImportXml,
   voucherImportXml,
   type Mismatch,
@@ -48,7 +56,7 @@ export type WriteOutcome =
   | { ok: true; data: Record<string, unknown>; detail: Record<string, unknown> }
   | { ok: false; code: WriteErrorCode; message: string; detail: Record<string, unknown> };
 
-type Normalized = AccountingVoucher | NewParty;
+type Normalized = AccountingVoucher | ItemVoucher | NewParty;
 
 const PREVIEW_MINUTES = 15;
 /** Raw XML kept in the history is capped so one entry can't bloat it. */
@@ -82,7 +90,22 @@ export const entryHash = (normalized: Normalized, reference: string): string =>
 const today = (): string => new Date().toLocaleDateString("en-CA");
 const clip = (s: string): string => (s.length > MAX_RAW ? `${s.slice(0, MAX_RAW)}…[cut]` : s);
 
-const CLASS_NAMES = { receipt: "Receipt", payment: "Payment", contra: "Contra", journal: "Journal" } as const;
+const CLASS_NAMES = {
+  receipt: "Receipt",
+  payment: "Payment",
+  contra: "Contra",
+  journal: "Journal",
+  sales: "Sales invoice",
+  creditNote: "Credit note (sales return)",
+  salesOrder: "Sales order",
+} as const;
+
+const HEAD_LABEL = { central: "CGST", state: "SGST", integrated: "IGST" } as const;
+
+const billText = (b: NonNullable<ItemVoucher["billRef"]>): string =>
+  b.type === "onAccount"
+    ? "On Account"
+    : `${{ against: "Against", new: "New Ref", advance: "Advance" }[b.type]} ${b.name}`;
 
 /** What Claude shows the user before they say yes. */
 function previewOf(n: Normalized, reference: string) {
@@ -97,6 +120,41 @@ function previewOf(n: Normalized, reference: string) {
       address: n.address,
       pincode: n.pincode,
       billWise: true,
+    };
+  }
+  if (n.kind === "itemVoucher") {
+    const half = (e2: number) => formatPercent(e2 / 2);
+    return {
+      what: CLASS_NAMES[n.voucherClass],
+      voucherType: n.voucherType,
+      date: n.date,
+      party: n.party,
+      placeOfSupply: n.partyState,
+      gst: n.interState ? `IGST (${n.partyState} ≠ ${n.companyState})` : `CGST + SGST (${n.companyState})`,
+      salesLedger: n.salesLedger,
+      items: n.items.map((l) => ({
+        item: l.item,
+        quantity: `${formatQuantity(l.qtyE4)} ${l.unit}`,
+        rate: formatRate(l.rateE4),
+        ...(l.discountE2 ? { discount: formatPercent(l.discountE2) } : {}),
+        amount: formatRupees(l.amountPaise),
+        godown: l.godown,
+        gstRate: n.interState ? formatPercent(l.gstRateE2) : `${half(l.gstRateE2)} + ${half(l.gstRateE2)}`,
+        rateFrom: l.rateSource,
+      })),
+      taxable: formatRupees(n.taxablePaise),
+      taxes: n.taxes.map((t) => ({
+        ledger: t.ledger,
+        tax: HEAD_LABEL[t.head],
+        amount: formatRupees(t.amountPaise),
+      })),
+      ...(n.roundOff
+        ? { roundOff: { ledger: n.roundOff.ledger, amount: formatRupees(n.roundOff.amountPaise) } }
+        : {}),
+      total: formatRupees(n.totalPaise),
+      ...(n.billRef ? { bill: billText(n.billRef) } : {}),
+      narration: n.narration,
+      reference,
     };
   }
   return {
@@ -119,6 +177,7 @@ function previewOf(n: Normalized, reference: string) {
 }
 
 function sentence(n: Normalized): string {
+  if (n.kind === "itemVoucher") return itemVoucherSentence(n);
   if (n.kind === "party")
     return `new party "${n.name}" under ${n.group} (${n.state}${n.gstin ? `, GSTIN ${n.gstin}` : ""})`;
   return `${CLASS_NAMES[n.voucherClass]} (${n.voucherType}) on ${n.date} for ${formatRupees(n.totalPaise)}${
@@ -145,17 +204,37 @@ export class Writer {
     };
   }
 
-  private check(p: Proposal, m: Masters): Checked<Normalized> {
-    return p.kind === "party"
-      ? checkNewParty(p, m)
-      : checkAccountingVoucher(p, m, { educational: this.tally.educational, today: today() });
+  /** Check a proposal against Tally's masters (`fresh`: re-read everything first). */
+  private async check(
+    p: Proposal,
+    company: string,
+    reference: string,
+    fresh: boolean,
+  ): Promise<Checked<Normalized>> {
+    const m = await this.tally.masters(company, { fresh });
+    const opts = { educational: this.tally.educational, today: today() };
+    switch (p.kind) {
+      case "party":
+        return checkNewParty(p, m);
+      case "accountingVoucher":
+        return checkAccountingVoucher(p, m, opts);
+      case "itemVoucher": {
+        // Rates live in the item details, so those are always read fresh from Tally.
+        const im = await this.tally.itemMasters(
+          company,
+          p.items.map((i) => i.item),
+          { fresh: false },
+        );
+        return checkItemVoucher(p, m, im, { ...opts, reference });
+      }
+    }
   }
 
   private decide(n: Normalized) {
     return n.kind === "party"
       ? decideWrite(this.policy, { kind: "party", company: n.company })
       : decideWrite(this.policy, {
-          kind: "accountingVoucher",
+          kind: n.kind,
           company: n.company,
           voucherType: n.voucherType,
           amountPaise: n.totalPaise,
@@ -166,8 +245,8 @@ export class Writer {
 
   async prepare(params: PrepareParams): Promise<WriteOutcome> {
     const company = await this.tally.company(params.company);
-    const masters = await this.tally.masters(company, { fresh: false });
-    const checked = this.check(params.proposal, masters);
+    const reference = newReference();
+    const checked = await this.check(params.proposal, company, reference, false);
     const base = { kind: params.proposal.kind, company };
     if (!checked.ok) {
       return {
@@ -184,7 +263,6 @@ export class Writer {
     }
     const n = checked.value;
     const decision = this.decide(n);
-    const reference = newReference();
     if (!decision.allowed) {
       return {
         ok: true,
@@ -345,8 +423,7 @@ export class Writer {
     if (!decision.allowed) return refuse("POLICY_DENIED", decision.reason, { outcome: "POLICY_DENIED" });
 
     // 3. Re-check against FRESH masters and recompute; it must be exactly what the user saw.
-    const masters = await this.tally.masters(stored.company, { fresh: true });
-    const checked = this.check(entry.proposal as Proposal, masters);
+    const checked = await this.check(entry.proposal as Proposal, stored.company, entry.reference, true);
     if (!checked.ok)
       return refuse(
         "RECORD_CHANGED",
@@ -366,7 +443,12 @@ export class Writer {
       );
 
     // 4. Post. Never retried; a timeout leaves it "unknown".
-    const xml = stored.kind === "party" ? partyImportXml(stored) : voucherImportXml(stored, entry.reference);
+    const xml =
+      stored.kind === "party"
+        ? partyImportXml(stored)
+        : stored.kind === "itemVoucher"
+          ? itemVoucherImportXml(stored, entry.reference)
+          : voucherImportXml(stored, entry.reference);
     let result: ImportResult;
     let raw: string;
     try {
@@ -428,7 +510,10 @@ export class Writer {
     }
     const vs = await this.tally.vouchersWithReference(n.company, n.date, reference);
     if (vs.length === 0) return { found: false };
-    const mismatches = compareVoucher(n, reference, vs[0]!);
+    const mismatches =
+      n.kind === "itemVoucher"
+        ? compareItemVoucher(n, reference, vs[0]!)
+        : compareVoucher(n, reference, vs[0]!);
     if (vs.length > 1)
       mismatches.push({
         field: "count",

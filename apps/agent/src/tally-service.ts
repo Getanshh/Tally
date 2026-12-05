@@ -6,8 +6,11 @@ import {
   REPORTS,
   TallyError,
   TallyReadClient,
+  parseCompanyDetails,
+  parseGodowns,
   parseGroups,
   parseLedgers,
+  parseStockItemDetails,
   parseStockItems,
   parseVoucherIndex,
   parseVoucherTypes,
@@ -22,7 +25,15 @@ import {
 } from "@tally-bridge/tally-client";
 import type { ReadQuery } from "@tally-bridge/protocol";
 import { TallyTransport, type FetchLike } from "@tally-bridge/tally-client/transport";
-import { Masters, balanceText, formatRupees, rankByName, type MasterSnapshot } from "@tally-bridge/core";
+import {
+  Masters,
+  balanceText,
+  formatRupees,
+  rankByName,
+  type ItemMasters,
+  type MasterSnapshot,
+  type StockItemMaster,
+} from "@tally-bridge/core";
 
 export interface TallyServiceOptions {
   tally: TallyConnectionConfig;
@@ -64,6 +75,8 @@ export class TallyService {
       items?: StockItemRecord[];
       groups?: GroupRecord[];
       voucherTypes?: VoucherTypeRecord[];
+      godowns?: string[];
+      companyState?: string | null;
     }
   >();
 
@@ -162,11 +175,69 @@ export class TallyService {
         gstin: l.gstin,
         state: l.state,
         billWise: l.billWise,
+        priceLevel: l.priceLevel,
+        taxType: l.taxType,
+        gstDutyHead: l.gstDutyHead,
       })),
       groups: await this.groups(company),
       voucherTypes: await this.voucherTypes(company),
     };
     return new Masters(snapshot);
+  }
+
+  async godowns(company: string): Promise<string[]> {
+    const e = this.entry(company);
+    e.godowns ??= parseGodowns((await this.client.export(requestCatalog.godowns(company))).root);
+    return e.godowns;
+  }
+
+  /** The company's state from Tally (D5: decides CGST+SGST vs IGST). */
+  async companyState(company: string): Promise<string | null> {
+    const e = this.entry(company);
+    if (e.companyState === undefined) {
+      const details = parseCompanyDetails(
+        (await this.client.export(requestCatalog.companyDetails(company))).root,
+      );
+      e.companyState = details.find((c) => c.name === company)?.state ?? null;
+    }
+    return e.companyState;
+  }
+
+  /**
+   * What an invoice is checked against besides the ledgers: company state, godowns, every item
+   * name, and full details (GST, rates, price lists) of the named items. Item details are always
+   * read from Tally (they hold the rates); the rest may come from the cache unless `fresh`.
+   */
+  async itemMasters(
+    company: string,
+    names: readonly string[],
+    opts: { fresh: boolean },
+  ): Promise<ItemMasters> {
+    if (opts.fresh) this.invalidate(company);
+    const all = await this.stockItems(company);
+    const wanted = all.filter((i) => names.includes(i.name) && i.guid && /^[A-Za-z0-9-]{1,80}$/.test(i.guid));
+    const items = new Map<string, StockItemMaster>();
+    if (wanted.length) {
+      const { root } = await this.client.export(
+        requestCatalog.stockItemDetails(company, [...new Set(wanted.map((i) => i.guid!))]),
+      );
+      for (const d of parseStockItemDetails(root))
+        if (names.includes(d.name))
+          items.set(d.name, {
+            name: d.name,
+            baseUnit: d.baseUnit,
+            batchWise: d.batchWise,
+            gst: d.gst,
+            standardPrices: d.standardPrices,
+            priceLists: d.priceLists,
+          });
+    }
+    return {
+      companyState: await this.companyState(company),
+      godowns: await this.godowns(company),
+      itemNames: all.map((i) => i.name),
+      items,
+    };
   }
 
   /** Vouchers on `date` whose Reference is exactly `reference` (duplicate check and read-back). */
@@ -330,6 +401,15 @@ export class TallyService {
           company,
           voucherTypes: types,
           summary: `${types.length} voucher type(s) in ${company}.`,
+        };
+      }
+      case "godowns": {
+        const company = await this.company(q.company);
+        const godowns = await this.godowns(company);
+        return {
+          company,
+          godowns,
+          summary: `${godowns.length} godown(s) in ${company}: ${godowns.join(", ")}.`,
         };
       }
       case "entryStatus":
