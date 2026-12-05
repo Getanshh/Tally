@@ -155,6 +155,7 @@ duplicate checks, and every entry is attributable and reversible by an approved 
 Each phase stops for the owner's review, with a PR and a `VERIFY-ON-TALLY` checklist.
 
 Phase 2 progress: **step 1 done** (receipts, payments, contras, journals and new parties at level
-Direct with a preview; policy from the agent's own settings). Next: sales invoices with items and
-GST, credit/debit notes and orders; then authenticator codes, the policy screens and `applyPolicy`;
-then purchase invoices linked to POs.
+Direct with a preview; policy from the agent's own settings). **Step 2 done** (sales side with items:
+sales invoices, credit notes, sales orders; rates from price levels or standard rates, GST from the
+item and the states, godown on every line). Next: authenticator codes, the policy screens and
+`applyPolicy`; then the purchase side (purchase orders, purchase invoices linked to POs, debit notes).

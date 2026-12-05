@@ -126,7 +126,8 @@ stop it (Ctrl+C) when you're done.
 
 ## E. Try entries (Phase 2, TEST company only)
 
-TallyBridge can now make **receipts, payments, contras, journals and new party ledgers**. Writing
+TallyBridge can now make **receipts, payments, contras, journals, new party ledgers, and sales
+invoices, credit notes and sales orders with items**. Writing
 is off until you switch it on **on the agent**: the cloud and Claude can't switch it on.
 
 1. Get the latest version, in `C:\tally-bridge`:
@@ -155,6 +156,12 @@ is off until you switch it on **on the agent**: the cloud and Claude can't switc
    Tally and compares every line.
 5. Open the entry in TallyPrime (Day Book) and check it. Then tick the matching rows in
    `docs/VERIFY.md` (W1–W10), or tell us what differs.
+6. Invoices: add your exact sales voucher type, credit note and sales order type names to
+   `ALLOWED_VOUCHER_TYPES` and restart the agent. Then ask, for example: _"Using TallyBridge, make a
+   sales invoice to (a TEST customer) dated 1 December 2026: 50 of (an item) from (a godown), sales
+   ledger (your sales ledger)."_ Give only quantities: TallyBridge takes each rate from Tally (the
+   party's price level, otherwise the item's standard rate) and works out GST. Compare the preview
+   with what Tally would charge, post it, then check the invoice in Tally (W11–W17).
 
 Things to know:
 
@@ -172,7 +179,7 @@ Stop everything (Ctrl+C in both windows), then delete the `data` and `agent-data
 
 ## What isn't in this step yet
 
-Sales and purchase invoices with items, orders, credit and debit notes; authenticator codes and
+Purchase invoices, purchase orders and debit notes; items that track batches; authenticator codes and
 the permissions screens (for now the agent's settings above decide what Claude may do); approvals;
 modify, cancel and delete. Also still to come: the Windows app wrapper and installer, device pairing
 and end-to-end encryption between the apps and the agent, the central Super Admin portal for our
