@@ -172,15 +172,62 @@ Things to know:
 - A **Viewer** can read but can't ask for entries.
 - If Claude ever offers to type into TallyPrime itself, say no: entries go only through TallyBridge.
 
+## F. Pair your devices, set up authenticators and permissions (Phase 2 step 3)
+
+From now on, **what Claude may enter is decided by the permissions on the agent**, and only the
+Super Admin can change them, with a code from their authenticator app. The agent's settings
+(`TALLY_WRITE_ENABLED`, `WRITE_ALLOWED_COMPANIES`, TEST companies only) still apply on top, and only
+someone at the Tally computer can change those. `ALLOWED_VOUCHER_TYPES`, `DIRECT_CAP_INR` and
+`PARTY_CREATION` now only make the **first** version of the permissions; after that you change them
+in the app.
+
+You need an authenticator app on your phone (Google Authenticator, Microsoft Authenticator or similar).
+
+1. Get the latest version (`git pull`, `pnpm install`), start `pnpm dev`, and start the agent as in
+   section E. The first time, the agent window shows:
+   _"No app is paired yet … type: TBP-XXXX-XXXX-XXXX"_ and an **agent key fingerprint**.
+2. In the TallyBridge app (http://localhost:5173), sign in as the owner and open **Devices**. Type the
+   pairing code and press **Pair**. Check that the fingerprint under the form matches the agent window.
+   Whoever pairs first with that code becomes the **Super Admin** on the agent.
+3. Still in Devices, press **Set up authenticator**, scan the QR code with your phone, type the
+   6-digit code and press **Confirm**. Write down the **10 backup codes** and keep them away from the
+   phone: each one works once if you lose it.
+4. Open **Permissions**. Change something, for example set **Payments** to **Off** or give Receipts a
+   limit of 50,000. Type the code from your phone and press **Save permissions**. Then ask Claude for a
+   payment: the preview now says it's switched off in Permissions. Set it back the same way.
+5. To add another person's phone or computer: in Devices → Super Admin, choose the person, type your
+   code and press **Make pairing code**. Tell them the code in person or by phone (not by email). They
+   sign in on their own device, open Devices, and pair with it within 10 minutes.
+6. Lost phone: in Devices, **Lost your phone?** takes one backup code and clears your authenticator so
+   you can set it up again. The Super Admin can also reset anyone else's. If the Super Admin has
+   neither phone nor backup codes, on the Tally computer run:
+   ```powershell
+   pnpm agent --reset-authenticator <their user ID>
+   ```
+   The exact command, with your user ID, is shown under Devices → **Lost your phone?**; note it down
+   with your backup codes. For a new pairing code at any time:
+   `pnpm agent --pairing-code`.
+
+Things to know:
+
+- Codes and permission changes go **sealed** between the app and the agent. TallyBridge's servers pass
+  them on but can't read or change them, and the agent keeps the authenticator secrets itself.
+- Each 6-digit code works once. Five wrong codes in a row lock that person out for 15 minutes.
+- Pairing is per browser. Clearing the browser's site data forgets the pairing; pair again with a new code.
+- Levels **Confirm** and **Approval** can be chosen already, but entries at those levels are refused
+  until the Approval Centre arrives (Phase 3).
+- Your phone's clock must be right: authenticator codes depend on it.
+
 ## Starting over
 
 Stop everything (Ctrl+C in both windows), then delete the `data` and `agent-data` folders inside
-`C:\tally-bridge`. Next `pnpm dev` starts with an empty database.
+`C:\tally-bridge`. Next `pnpm dev` starts with an empty database. Deleting `agent-data` also removes
+the agent's key, paired devices, authenticators and permissions; each browser then needs to pair again
+(Devices → Forget, then pair).
 
 ## What isn't in this step yet
 
-Purchase invoices, purchase orders and debit notes; items that track batches; authenticator codes and
-the permissions screens (for now the agent's settings above decide what Claude may do); approvals;
-modify, cancel and delete. Also still to come: the Windows app wrapper and installer, device pairing
-and end-to-end encryption between the apps and the agent, the central Super Admin portal for our
-company, and deployment.
+Purchase invoices, purchase orders and debit notes; items that track batches; approvals (the Confirm
+and Approval levels); modify, cancel and delete. Also still to come: the Windows app wrapper and
+installer, the mobile app, encrypted backup of the agent's history, the central Super Admin portal for
+our company, and deployment.

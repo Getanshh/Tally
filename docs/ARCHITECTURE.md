@@ -39,7 +39,7 @@ does: [`PRODUCT.md`](PRODUCT.md). Look and feel: [`DESIGN.md`](DESIGN.md). Safet
 | packages/poster       | **agent only**                                                         | yes                                                                | Builds create/alter/cancel/delete XML from an authorised request, posts, reads back, compares.                                                                                                                                                                        |
 | packages/tally-client | agent, capture script                                                  | read client; raw transport for poster only                         | XML envelopes, encoding, parsing, serialised transport.                                                                                                                                                                                                               |
 | packages/protocol     | all                                                                    | no                                                                 | Zod schemas for every message: agent ⇄ cloud, app ⇄ agent (inside the encryption), MCP tool inputs.                                                                                                                                                                   |
-| packages/crypto       | agent, apps                                                            | no                                                                 | Device keys, pairing, end-to-end encryption (well-reviewed library, e.g. libsodium sealed boxes / X25519 + XChaCha20-Poly1305).                                                                                                                                       |
+| packages/crypto       | agent, apps                                                            | no                                                                 | Device keys, pairing proofs, end-to-end encryption, using only the platform's WebCrypto (ECDH P-256, HKDF-SHA256, AES-256-GCM, HMAC-SHA256); see "Pairing and encryption".                                                                                            |
 | packages/ui-tokens    | desktop, mobile                                                        | no                                                                 | The design system tokens from DESIGN.md (colours, type, spacing, radii).                                                                                                                                                                                              |
 | packages/db           | agent (SQLite), cloud (PostgreSQL)                                     | no                                                                 | Data access and migrations.                                                                                                                                                                                                                                           |
 | apps/mock-tally       | dev/CI                                                                 | —                                                                  | Fake Tally replaying captured fixtures.                                                                                                                                                                                                                               |
@@ -78,16 +78,17 @@ does: [`PRODUCT.md`](PRODUCT.md). Look and feel: [`DESIGN.md`](DESIGN.md). Safet
 
 ### Operations the agent accepts
 
-| Operation        | From                                  | Notes                                                                                                    |
-| ---------------- | ------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `health`         | cloud, apps                           | Tally reachable, companies, agent version                                                                |
-| `export`         | MCP (via cloud), apps                 | named collection or report, typed params                                                                 |
-| `prepare`        | MCP                                   | validates a write and returns the **preview** (exact voucher, numbers, required level) with a preview ID |
-| `post`           | MCP (Direct)                          | posts a preview the same user confirmed (same preview hash): re-check, post, read back, compare          |
-| `execute`        | MCP (Direct) or apps (after approval) | create / alter / cancel / **delete** a voucher or master, with its authorisation                         |
-| `decide`         | apps (Approval Centre)                | approve or reject a pending request, with the approver's code                                            |
-| `applyPolicy`    | desktop app                           | new permission policy, confirmed with the Super Admin's code                                             |
-| _(nothing else)_ |                                       | no raw XML, no Tally settings changes                                                                    |
+| Operation        | From                                  | Notes                                                                                                                                                                |
+| ---------------- | ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `health`         | cloud, apps                           | Tally reachable, companies, agent version                                                                                                                            |
+| `export`         | MCP (via cloud), apps                 | named collection or report, typed params                                                                                                                             |
+| `prepare`        | MCP                                   | validates a write and returns the **preview** (exact voucher, numbers, required level) with a preview ID                                                             |
+| `post`           | MCP (Direct)                          | posts a preview the same user confirmed (same preview hash): re-check, post, read back, compare                                                                      |
+| `execute`        | MCP (Direct) or apps (after approval) | create / alter / cancel / **delete** a voucher or master, with its authorisation                                                                                     |
+| `decide`         | apps (Approval Centre)                | approve or reject a pending request, with the approver's code                                                                                                        |
+| `pair`           | apps                                  | pair a new app installation: its public key plus a proof that it knows the one-time pairing code                                                                     |
+| `secure`         | apps                                  | a sealed envelope only the agent can open: whoami, authenticator setup/recovery/reset, `policy.get`, `policy.apply` (Super Admin's code), devices list/invite/revoke |
+| _(nothing else)_ |                                       | no raw XML, no Tally settings changes                                                                                                                                |
 
 ## Authorisation
 
@@ -113,6 +114,41 @@ master changes at **Approval**; **delete at Approval by the Super Admin only** (
 fake an approval code or loosen the policy. It could see or tamper with Claude's tool calls and
 results while they pass through, so Direct operations rely on the agent's validation, caps and
 duplicate checks, and every entry is attributable and reversible by an approved cancel.
+
+## Pairing and encryption (Phase 2 step 3)
+
+- **Keys.** The agent makes an ECDH P-256 key pair on first start (`agent-data/agent-key.json`) and
+  sends its public key in `hello`. Each app installation makes its own key pair; the private key is
+  non-extractable and kept in IndexedDB.
+- **Pairing code.** `TBP-XXXX-XXXX-XXXX` (60 bits), one-time. The first one is shown only in the agent's
+  window on the Tally computer (or `pnpm agent --pairing-code`); later ones are made by the Super
+  Admin from a paired device for a named person (with their code), valid 10 minutes. The code never
+  goes to the cloud.
+- **Proofs.** The app sends `HMAC(SHA-256("tallybridge pairing v1|"+code), "device|deviceKey|agentKey")`;
+  the agent checks it against each open code and answers with `HMAC(…, "agent|agentKey|deviceKey")`,
+  which the app checks before pinning the agent key. A cloud that swapped either key can't make
+  either proof without the code. Five wrong proofs in a row cancel every open code.
+- **Envelopes.** Per message: random 16-byte salt and 12-byte IV; key = HKDF-SHA256(ECDH(own private,
+  other public), salt, `tallybridge e2e v1|direction|deviceId`); AES-256-GCM with the same string as
+  associated data, so a message can't be reflected the other way or replayed for another device.
+  Inside: a nonce and a timestamp (±5 minutes, nonces remembered) so a recorded request can't be
+  replayed; the answer echoes the nonce.
+- **People.** The cloud's signed-in user must be the device's paired user. The first person to pair
+  from the Tally computer becomes the agent's **Super Admin**; Admins are set in the policy.
+- **Authenticators.** RFC 6238 (SHA-1, 6 digits, 30 s, ±1 step), secrets kept only by the agent; each
+  code accepted once (the last used step is stored); five wrong codes lock for 15 minutes. Ten one-time
+  backup codes (salted SHA-256) at setup. Recovery: a backup code, the Super Admin's reset, or
+  `pnpm agent --reset-authenticator <userId>` on the Tally computer.
+- **Policy.** Versioned in `agent-data/security.sqlite`; version 1 is made from the agent's settings.
+  `policy.apply` needs the Super Admin, their code, and the current version as the base (no lost
+  updates). Per-person rules can only be stricter. Every change, with the full new policy, is in the
+  hash-chained history; codes, secrets and pairing codes never are.
+
+**Limits, stated plainly:** static keys, so no forward secrecy (a stolen device or agent key would
+open that device's recorded traffic); authenticator secrets and the agent key are stored as they are
+in the agent's data folder, protected by the Tally computer's own access control, until they move to
+Windows DPAPI with the installer (Phase 5); a browser's IndexedDB is as safe as that computer's user
+account. If a company runs several agents, an app pairs with the one shown first.
 
 ## History and sync
 
@@ -157,5 +193,7 @@ Each phase stops for the owner's review, with a PR and a `VERIFY-ON-TALLY` check
 Phase 2 progress: **step 1 done** (receipts, payments, contras, journals and new parties at level
 Direct with a preview; policy from the agent's own settings). **Step 2 done** (sales side with items:
 sales invoices, credit notes, sales orders; rates from price levels or standard rates, GST from the
-item and the states, godown on every line). Next: authenticator codes, the policy screens and
-`applyPolicy`; then the purchase side (purchase orders, purchase invoices linked to POs, debit notes).
+item and the states, godown on every line). **Step 3 done** (device pairing and end-to-end
+encryption between apps and agent; authenticator enrolment, backup codes and recovery; the permission
+policy in the agent, changed only with the Super Admin's code; Devices and Permissions screens).
+Next: the purchase side (purchase orders, purchase invoices linked to POs, debit notes).

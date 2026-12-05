@@ -107,7 +107,10 @@ pnpm capture-fixtures --company "<TEST company>"   # run on the Tally server onl
 - `apps/cloud` — thin cloud: companies, licences, accounts, agents relay, Claude MCP connector + OAuth
 - `packages/core` — rules with no I/O: money in paise, exact-name matching, GSTIN, entry checks, write policy
 - `packages/poster` — builds import XML, sends it with no retries, compares the read-back (agent only)
-- `apps/agent` — runs on the Tally computer: read queries, prepare/post of entries, history (hash-chained SQLite)
-- `apps/desktop` — desktop app (React; browser in dev): dashboard, connect, check Tally, activity, users
-- Planned: `apps/mobile` (Expo), `packages/crypto`, Electron shell,
+- `packages/crypto` — WebCrypto end-to-end encryption and pairing proofs between apps and agent
+- `apps/agent` — runs on the Tally computer: read queries, prepare/post of entries, history (hash-chained SQLite),
+  paired devices, authenticators and the permission policy (`security.sqlite`), the sealed channel
+- `apps/desktop` — desktop app (React; browser in dev): dashboard, connect, check Tally, activity, users,
+  permissions, devices
+- Planned: `apps/mobile` (Expo), Electron shell,
   central Super Admin portal. See `docs/ARCHITECTURE.md`.
