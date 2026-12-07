@@ -31,7 +31,7 @@ export interface RunningCloud {
   close(): Promise<void>;
 }
 
-export const CLOUD_VERSION = "0.2.0";
+export const CLOUD_VERSION = "0.3.0";
 
 export async function startCloud(
   cfg: CloudConfig,

@@ -1,6 +1,6 @@
 {
   "name": "@tally-bridge/desktop-shell",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "private": true,
   "description": "TallyBridge desktop app for Windows: an Electron shell around apps/desktop, with installer and auto-update",
   "main": "dist/main.cjs",
