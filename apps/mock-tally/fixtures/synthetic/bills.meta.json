@@ -1,0 +1,1 @@
+{ "name": "bills", "match": { "tallyRequest": "Export", "type": "Collection", "id": "TBBills" }, "synthetic": true, "notes": "Invented open bills; object type and field names are a guess until captured (VERIFY R22)." }

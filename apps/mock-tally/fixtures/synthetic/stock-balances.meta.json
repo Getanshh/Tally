@@ -1,0 +1,1 @@
+{ "name": "stock-balances", "match": { "tallyRequest": "Export", "type": "Collection", "id": "TBStockBalances" }, "synthetic": true, "notes": "Invented closing stock (value written negative, like a Debit). One item below zero." }

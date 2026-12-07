@@ -1,0 +1,1 @@
+{ "name": "voucher-types", "match": { "tallyRequest": "Export", "type": "Collection", "id": "TBVoucherTypes" }, "synthetic": true, "notes": "Invented voucher types; predefined ones have PARENT = themselves and RESERVEDNAME (VERIFY W4)." }

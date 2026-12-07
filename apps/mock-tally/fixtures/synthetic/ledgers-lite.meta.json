@@ -1,0 +1,1 @@
+{ "name": "ledgers-lite", "match": { "tallyRequest": "Export", "type": "Collection", "id": "TBLedgersLite" }, "synthetic": true, "notes": "Invented ledgers in the shape observed on real TallyPrime 6 (2026-12-02): name only as attribute, GSTIN under LEDGSTREGDETAILS.LIST, empty CLOSINGBALANCE = 0." }

@@ -1,0 +1,27 @@
+{
+  "name": "@tally-bridge/agent",
+  "version": "0.3.0",
+  "private": true,
+  "type": "module",
+  "description": "TallyBridge agent: runs on the Tally computer, connects out to the cloud, checks and posts entries to Tally",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "start": "tsx src/main.ts",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@tally-bridge/core": "workspace:*",
+    "@tally-bridge/crypto": "workspace:*",
+    "@tally-bridge/poster": "workspace:*",
+    "@tally-bridge/protocol": "workspace:*",
+    "@tally-bridge/tally-client": "workspace:*",
+    "ws": "^8.18.0",
+    "zod": "^4.1.0"
+  },
+  "devDependencies": {
+    "@types/ws": "^8.5.12",
+    "@tally-bridge/mock-tally": "workspace:*"
+  }
+}

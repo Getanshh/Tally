@@ -1,0 +1,1 @@
+{ "name": "company-details", "match": { "tallyRequest": "Export", "type": "Collection", "id": "TBCompanyDetails" }, "synthetic": true, "notes": "Invented company details: state Gujarat (D5), GST on, several godowns." }

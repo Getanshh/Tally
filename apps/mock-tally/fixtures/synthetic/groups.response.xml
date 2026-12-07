@@ -1,0 +1,57 @@
+<ENVELOPE>
+ <HEADER><VERSION>1</VERSION><STATUS>1</STATUS></HEADER>
+ <BODY><DESC></DESC><DATA><COLLECTION>
+    <GROUP NAME="Capital Account" RESERVEDNAME="Capital Account">
+     <GUID TYPE="String">syn-grp-0001</GUID>
+     <PARENT TYPE="String">&#4; Primary</PARENT>
+    </GROUP>
+    <GROUP NAME="Current Assets" RESERVEDNAME="Current Assets">
+     <GUID TYPE="String">syn-grp-0002</GUID>
+     <PARENT TYPE="String">&#4; Primary</PARENT>
+    </GROUP>
+    <GROUP NAME="Current Liabilities" RESERVEDNAME="Current Liabilities">
+     <GUID TYPE="String">syn-grp-0003</GUID>
+     <PARENT TYPE="String">&#4; Primary</PARENT>
+    </GROUP>
+    <GROUP NAME="Sundry Debtors" RESERVEDNAME="Sundry Debtors">
+     <GUID TYPE="String">syn-grp-0004</GUID>
+     <PARENT TYPE="String">Current Assets</PARENT>
+    </GROUP>
+    <GROUP NAME="Distributors" RESERVEDNAME="">
+     <GUID TYPE="String">syn-grp-0005</GUID>
+     <PARENT TYPE="String">Sundry Debtors</PARENT>
+    </GROUP>
+    <GROUP NAME="Sundry Creditors" RESERVEDNAME="Sundry Creditors">
+     <GUID TYPE="String">syn-grp-0006</GUID>
+     <PARENT TYPE="String">Current Liabilities</PARENT>
+    </GROUP>
+    <GROUP NAME="Sundry Creditors - Raw Material" RESERVEDNAME="">
+     <GUID TYPE="String">syn-grp-0007</GUID>
+     <PARENT TYPE="String">Sundry Creditors</PARENT>
+    </GROUP>
+    <GROUP NAME="Bank Accounts" RESERVEDNAME="Bank Accounts">
+     <GUID TYPE="String">syn-grp-0008</GUID>
+     <PARENT TYPE="String">Current Assets</PARENT>
+    </GROUP>
+    <GROUP NAME="Cash-in-Hand" RESERVEDNAME="Cash-in-Hand">
+     <GUID TYPE="String">syn-grp-0009</GUID>
+     <PARENT TYPE="String">Current Assets</PARENT>
+    </GROUP>
+    <GROUP NAME="Duties &amp; Taxes" RESERVEDNAME="Duties &amp; Taxes">
+     <GUID TYPE="String">syn-grp-0010</GUID>
+     <PARENT TYPE="String">Current Liabilities</PARENT>
+    </GROUP>
+    <GROUP NAME="Sales Accounts" RESERVEDNAME="Sales Accounts">
+     <GUID TYPE="String">syn-grp-0011</GUID>
+     <PARENT TYPE="String">&#4; Primary</PARENT>
+    </GROUP>
+    <GROUP NAME="Purchase Accounts" RESERVEDNAME="Purchase Accounts">
+     <GUID TYPE="String">syn-grp-0013</GUID>
+     <PARENT TYPE="String">&#4; Primary</PARENT>
+    </GROUP>
+    <GROUP NAME="Indirect Expenses" RESERVEDNAME="Indirect Expenses">
+     <GUID TYPE="String">syn-grp-0012</GUID>
+     <PARENT TYPE="String">&#4; Primary</PARENT>
+    </GROUP>
+ </COLLECTION></DATA></BODY>
+</ENVELOPE>
