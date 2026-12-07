@@ -151,6 +151,7 @@ jobs:
 
   # A version tag (v*) publishes the installers as a GitHub Release, so they can be downloaded
   # without a GitHub account (build artifacts need one). Marked pre-release until builds are signed.
+  # Also runs when the workflow is started by hand on a tag (Actions, Package, Run workflow, the tag).
   release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [cloud-image, agent-windows, desktop-windows]
@@ -182,5 +183,11 @@ jobs:
               echo "Not signed yet: Windows shows a warning (More info, then Run anyway)."
             fi
           } > notes.md
-          gh release create "$TAG" "${files[@]}" --repo "$GITHUB_REPOSITORY" --prerelease \
-            --title "TallyBridge $TAG" --notes-file notes.md
+          # The release may already exist (made on github.com, which also makes the tag): add the files to it.
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$TAG" "${files[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease --notes-file notes.md
+          else
+            gh release create "$TAG" "${files[@]}" --repo "$GITHUB_REPOSITORY" --prerelease \
+              --title "TallyBridge $TAG" --notes-file notes.md
+          fi
